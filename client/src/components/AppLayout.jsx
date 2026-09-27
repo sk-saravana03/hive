@@ -8,7 +8,6 @@ const AppLayout = () => {
   const isMessagesPage = location.pathname.startsWith('/messages');
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', width: '100vw', background: 'var(--bg-canvas)' }}>
     <div
       style={{
         display: 'flex',
@@ -32,7 +31,6 @@ const AppLayout = () => {
         style={{
           flex: 1,
           minWidth: 0,
-          width: '100%'
           width: '100%',
           height: isMessagesPage ? '100vh' : 'auto',
           maxHeight: isMessagesPage ? '100vh' : 'none',
@@ -74,7 +72,6 @@ const AppLayout = () => {
               maxHeight: '100vh',
               margin: 0,
               padding: 0,
-              overflow: 'hidden'
               overflow: 'hidden',
               boxSizing: 'border-box',
               display: 'flex',
@@ -100,7 +97,6 @@ const AppLayout = () => {
                 }
               }
             `}</style>
-            <main style={{ minWidth: 0, width: '100%', height: '100%' }}>
             <main
               style={{
                 minWidth: 0,

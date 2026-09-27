@@ -528,7 +528,6 @@ const MessagesPage = () => {
   const studentMembers = members.filter(m => !['staff', 'faculty', 'admin'].includes((m.role || '').toLowerCase()));
 
   return (
-    <div style={{ width: '100%', height: 'calc(100vh - 60px)', margin: 0, padding: 0, overflow: 'hidden' }}>
     <div
       style={{
         width: '100%',
@@ -647,7 +646,6 @@ const MessagesPage = () => {
         
         {/* ==================== 1. DISCORD SPACE / SERVER BAR (LEFTMOST) ==================== */}
         <div
-          className="discord-space-bar"
           className="discord-space-bar hide-scrollbar"
           style={{
             background: '#1e1f22',
@@ -741,7 +739,6 @@ const MessagesPage = () => {
 
         {/* ==================== 2. DISCORD CHANNEL / GROUP SIDEBAR ==================== */}
         <div
-          className="discord-channel-bar"
           className={`discord-channel-bar ${mobileShowSidebar ? 'mobile-visible' : ''}`}
           style={{
             background: '#2b2d31',
@@ -808,7 +805,6 @@ const MessagesPage = () => {
           </div>
 
           {/* List Area */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: '12px 8px' }}>
           <div
             className="discord-channel-list hide-scrollbar"
             style={{
@@ -936,7 +932,6 @@ const MessagesPage = () => {
                         return (
                           <div
                             key={grp._id}
-                            onClick={() => { setSelectedGroup(grp); setSelectedUser(null); }}
                             onClick={() => { setSelectedGroup(grp); setSelectedUser(null); setMobileShowSidebar(false); }}
                             style={{
                               display: 'flex',
@@ -988,7 +983,6 @@ const MessagesPage = () => {
                       {/* Voice Lounge Channel */}
                       <div style={{ display: 'flex', flexDirection: 'column' }}>
                         <div
-                          onClick={() => handleToggleVoiceChannel('main-voice-lounge')}
                           onClick={() => { handleToggleVoiceChannel('main-voice-lounge'); setMobileShowSidebar(false); }}
                           style={{
                             display: 'flex',
@@ -1160,7 +1154,6 @@ const MessagesPage = () => {
           {activeTabMode === 'music' && selectedGroup ? (
             <MusicPlayerRoom group={selectedGroup} currentUser={user} socket={socket} />
           ) : (
-            <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div
               className="discord-messages-stream hide-scrollbar"
               style={{
@@ -1252,7 +1245,6 @@ const MessagesPage = () => {
 
           {/* CHAT INPUT COMPOSER */}
           {activeTabMode === 'chat' && (
-            <div style={{ padding: '0 16px 20px 16px' }}>
             <div style={{ padding: '0 16px 20px 16px', flexShrink: 0, boxSizing: 'border-box' }}>
               {activeSpace === 'dm' && selectedUserCanMessage === false ? (
                 <div
@@ -1350,7 +1342,6 @@ const MessagesPage = () => {
         {/* ==================== 4. RIGHT CATEGORIZED MEMBER PANEL ==================== */}
         {isMemberPanelOpen && (
           <div
-            className="discord-member-panel"
             className="discord-member-panel hide-scrollbar"
             style={{
               background: '#2b2d31',
