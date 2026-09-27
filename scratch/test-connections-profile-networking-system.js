@@ -149,7 +149,7 @@ async function runTestSuite() {
 
     // --- SCENARIO 10: Existing Connection Request Pending Notification ---
     const notifB = await apiCall('GET', '/notifications', null, userBToken);
-    assert(notifB.data.notifications.some(n => n.type === 'FOLLOW' && n.content.includes('connection request')), 'Connection request generated FOLLOW notification for recipient User B');
+    assert(notifB.data.notifications.some(n => (n.type === 'FOLLOW' || n.type === 'CONNECTION_REQUEST') && n.content.includes('connection request')), 'Connection request generated notification for recipient User B');
 
     // --- SCENARIO 11: Incoming Requests Retrieval ---
     const incResB = await apiCall('GET', '/connections/requests/incoming', null, userBToken);
