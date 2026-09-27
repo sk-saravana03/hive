@@ -182,7 +182,6 @@ const unifiedSearch = async (req, res) => {
         userQuery._id = { $in: departmentUserIds, $nin: blockedUserIds };
       }
 
-      const foundUsers = await User.find(userQuery).limit(100);
       const foundUsers = await User.find(userQuery).sort({ createdAt: -1 }).limit(100);
 
       peopleResults = foundUsers.map((u) => {
@@ -230,8 +229,6 @@ const unifiedSearch = async (req, res) => {
       } else if (activeSort === 'oldest') {
         peopleResults.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
       } else {
-        // Relevance
-        peopleResults.sort((a, b) => (b.relevanceScore - a.relevanceScore) || a.fullName.localeCompare(b.fullName));
         peopleResults.sort((a, b) => (b.relevanceScore - a.relevanceScore) || (new Date(b.createdAt || 0) - new Date(a.createdAt || 0)) || a.fullName.localeCompare(b.fullName));
       }
     }
@@ -405,7 +402,6 @@ const unifiedSearch = async (req, res) => {
           };
         }
 
-        const foundGroups = await ChatGroup.find(groupQuery).limit(40);
         const foundGroups = await ChatGroup.find(groupQuery).sort({ createdAt: -1 }).limit(100);
         groupResults = foundGroups.map((g) => {
           const isMember = currentUserId && g.members ? g.members.some(m => m.toString() === currentUserId.toString()) : false;
@@ -422,7 +418,6 @@ const unifiedSearch = async (req, res) => {
             createdAt: g.createdAt,
             relevanceScore: calculateRelevanceScore(g.name, g.slug, g.description, queryTerm)
           };
-        }).sort((a, b) => (b.relevanceScore - a.relevanceScore));
         }).sort((a, b) => (b.relevanceScore - a.relevanceScore) || (new Date(b.createdAt || 0) - new Date(a.createdAt || 0)));
       }
     }
