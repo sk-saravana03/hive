@@ -1,0 +1,22 @@
+{
+  "watch": [
+    "controllers",
+    "middleware",
+    "models",
+    "routes",
+    "services",
+    "utils",
+    "config",
+    "server.js"
+  ],
+  "ignore": [
+    "logs/*",
+    "uploads/*",
+    "temp/*",
+    "*.log",
+    "*.tmp",
+    "node_modules/*"
+  ],
+  "ext": "js,json"
+}
+
