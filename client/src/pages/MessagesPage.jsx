@@ -31,7 +31,6 @@ import {
   Mic,
   Building,
   AtSign,
-  FileText
   FileText,
   Menu
 } from 'lucide-react';
@@ -657,7 +656,6 @@ const MessagesPage = () => {
             flexDirection: 'column',
             alignItems: 'center',
             gap: '10px',
-            borderRight: '1px solid #111214'
             borderRight: '1px solid #111214',
             height: '100%',
             maxHeight: '100%',
@@ -749,7 +747,7 @@ const MessagesPage = () => {
             background: '#2b2d31',
             display: 'flex',
             flexDirection: 'column',
-            borderRight: '1px solid #1f2023'
+            
             borderRight: '1px solid #1f2023',
             height: '100%',
             maxHeight: '100%',
@@ -772,7 +770,7 @@ const MessagesPage = () => {
               justifyContent: 'space-between',
               fontWeight: '700',
               fontSize: '0.92rem',
-              color: '#f2f3f5'
+              
               color: '#f2f3f5',
               boxSizing: 'border-box'
             }}
@@ -1035,7 +1033,6 @@ const MessagesPage = () => {
             background: '#313338',
             display: 'flex',
             flexDirection: 'column',
-            position: 'relative'
             position: 'relative',
             height: '100%',
             maxHeight: '100%',
@@ -1063,7 +1060,6 @@ const MessagesPage = () => {
               background: '#313338',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between'
               justifyContent: 'space-between',
               boxSizing: 'border-box'
             }}
@@ -1365,7 +1361,6 @@ const MessagesPage = () => {
               maxHeight: '100%',
               minHeight: 0,
               overflowY: 'auto',
-              padding: '16px 12px'
               padding: '16px 12px',
               boxSizing: 'border-box'
             }}
