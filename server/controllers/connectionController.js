@@ -1,4 +1,5 @@
 const Connection = require('../models/Connection');
+const Notification = require('../models/Notification');
 const User = require('../models/User');
 const OrganizationMembership = require('../models/OrganizationMembership');
 const { createAppNotification } = require('../services/notificationService');
@@ -117,16 +118,19 @@ const sendConnectionRequest = async (req, res) => {
 
     // Send Notification
     try {
-      await createAppNotification({
+      const notifDoc = await createAppNotification({
         recipient: targetUserId,
         sender: currentUserId,
         type: 'CONNECTION_REQUEST',
-        title: 'Connection Request',
-        content: `${req.user.fullName} sent you a connection request.`,
+        title: '🤝 Connection Request',
+        content: `${req.user.fullName} wants to connect with you (connection request).`,
         link: `/profile/${currentUserId}`,
         entityType: 'connection',
-        entityId: connection._id.toString()
+        entityId: connection._id.toString(),
+        status: 'pending',
+        eventKey: `connection_request_${relKey}`
       });
+      console.log(`[Connection] Notification created for User ${targetUserId}: id=${notifDoc?._id}`);
     } catch (notifErr) {
       console.warn('Connection request notification error:', notifErr.message);
     }
@@ -163,9 +167,13 @@ const acceptConnectionRequest = async (req, res) => {
     const currentUserId = req.user._id;
 
     let connection = await Connection.findById(requestId);
-    if (!connection) {
-      // Fallback lookup by relationship key or target user
-      if (mongoose.Types.ObjectId.isValid(requestId)) {
+    if (!connection && mongoose.Types.ObjectId.isValid(requestId)) {
+      // Check if requestId was a Notification ID
+      const notif = await Notification.findById(requestId);
+      if (notif && notif.entityType === 'connection' && notif.entityId) {
+        connection = await Connection.findById(notif.entityId);
+      }
+      if (!connection) {
         const relKey = getRelationshipKey(currentUserId, requestId);
         connection = await Connection.findOne({ relationshipKey: relKey });
       }
@@ -191,17 +199,60 @@ const acceptConnectionRequest = async (req, res) => {
     await User.findByIdAndUpdate(connection.requester, { $addToSet: { following: connection.recipient, followers: connection.recipient } });
     await User.findByIdAndUpdate(connection.recipient, { $addToSet: { following: connection.requester, followers: connection.requester } });
 
+    // Fetch requester for updated notification text
+    const requesterUser = await User.findById(connection.requester).select('fullName avatarUrl department role');
+    const requesterName = requesterUser?.fullName || 'user';
+
+    // Update recipient's notification status in database
+    try {
+      await Notification.updateMany(
+        {
+          recipient: currentUserId,
+          $or: [
+            { entityId: connection._id.toString() },
+            { sender: connection.requester, type: { $in: ['CONNECTION_REQUEST', 'connection_request', 'FOLLOW', 'connection'] } }
+          ]
+        },
+        {
+          $set: {
+            status: 'accepted',
+            isRead: true,
+            readAt: new Date(),
+            title: '🤝 Connection Accepted',
+            content: `You are now connected with ${requesterName}.`
+          }
+        }
+      );
+
+      const updatedNotif = await Notification.findOne({
+        recipient: currentUserId,
+        $or: [
+          { entityId: connection._id.toString() },
+          { sender: connection.requester }
+        ]
+      }).populate('sender', 'fullName role avatarUrl department email');
+
+      if (updatedNotif) {
+        emitToUser(currentUserId, 'notification:updated', updatedNotif);
+      }
+      const unreadB = await Notification.countDocuments({ recipient: currentUserId, isRead: false });
+      emitToUser(currentUserId, 'notification:unread-count', { count: unreadB });
+    } catch (notifUpdErr) {
+      console.warn('Recipient notification update error:', notifUpdErr.message);
+    }
+
     // Send Notification to original requester
     try {
       await createAppNotification({
         recipient: connection.requester,
         sender: currentUserId,
         type: 'CONNECTION_ACCEPTED',
-        title: 'Connection Accepted',
+        title: '🤝 Connection Accepted',
         content: `${req.user.fullName} accepted your connection request.`,
         link: `/profile/${currentUserId}`,
         entityType: 'connection',
-        entityId: connection._id.toString()
+        entityId: connection._id.toString(),
+        status: 'accepted'
       });
     } catch (notifErr) {
       console.warn('Connection acceptance notification error:', notifErr.message);
@@ -242,8 +293,14 @@ const rejectConnectionRequest = async (req, res) => {
 
     let connection = await Connection.findById(requestId);
     if (!connection && mongoose.Types.ObjectId.isValid(requestId)) {
-      const relKey = getRelationshipKey(currentUserId, requestId);
-      connection = await Connection.findOne({ relationshipKey: relKey });
+      const notif = await Notification.findById(requestId);
+      if (notif && notif.entityType === 'connection' && notif.entityId) {
+        connection = await Connection.findById(notif.entityId);
+      }
+      if (!connection) {
+        const relKey = getRelationshipKey(currentUserId, requestId);
+        connection = await Connection.findOne({ relationshipKey: relKey });
+      }
     }
 
     if (!connection || connection.recipient.toString() !== currentUserId.toString()) {
@@ -253,6 +310,44 @@ const rejectConnectionRequest = async (req, res) => {
     connection.status = 'rejected';
     connection.respondedAt = new Date();
     await connection.save();
+
+    // Update recipient's notification status in database
+    try {
+      await Notification.updateMany(
+        {
+          recipient: currentUserId,
+          $or: [
+            { entityId: connection._id.toString() },
+            { sender: connection.requester, type: { $in: ['CONNECTION_REQUEST', 'connection_request', 'FOLLOW', 'connection'] } }
+          ]
+        },
+        {
+          $set: {
+            status: 'rejected',
+            isRead: true,
+            readAt: new Date(),
+            title: 'Connection Request Declined',
+            content: 'Connection request declined.'
+          }
+        }
+      );
+
+      const updatedNotif = await Notification.findOne({
+        recipient: currentUserId,
+        $or: [
+          { entityId: connection._id.toString() },
+          { sender: connection.requester }
+        ]
+      }).populate('sender', 'fullName role avatarUrl department email');
+
+      if (updatedNotif) {
+        emitToUser(currentUserId, 'notification:updated', updatedNotif);
+      }
+      const unreadB = await Notification.countDocuments({ recipient: currentUserId, isRead: false });
+      emitToUser(currentUserId, 'notification:unread-count', { count: unreadB });
+    } catch (notifUpdErr) {
+      console.warn('Recipient notification update error:', notifUpdErr.message);
+    }
 
     // Real-time socket events
     try {

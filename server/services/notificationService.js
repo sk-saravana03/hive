@@ -33,6 +33,8 @@ const createAppNotification = async ({
   entityType = '',
   entityId = '',
   eventKey = '',
+  status = 'pending',
+  connection = null,
   priority = 'medium'
 }) => {
   try {
@@ -46,11 +48,44 @@ const createAppNotification = async ({
       return null;
     }
 
-    // 2. Duplicate Prevention (Event Key Deduplication)
+    // 2. Duplicate Prevention (Event Key & Connection Request Deduplication)
     if (eventKey) {
       const existingNotif = await Notification.findOne({ recipient, eventKey });
       if (existingNotif) {
-        return existingNotif;
+        if (existingNotif.status === 'pending') {
+          return existingNotif;
+        }
+        // If existing notification was already accepted/rejected, reactivate it as pending
+        existingNotif.status = status || 'pending';
+        existingNotif.title = title || '🤝 Connection Request';
+        existingNotif.content = content || 'You have a new update.';
+        existingNotif.isRead = false;
+        existingNotif.readAt = null;
+        existingNotif.createdAt = new Date();
+        await existingNotif.save();
+
+        const populatedNotification = await Notification.findById(existingNotif._id)
+          .populate('sender', 'fullName role avatarUrl department email');
+        const unreadCount = await Notification.countDocuments({ recipient, isRead: false });
+        const io = getIO();
+        if (io) {
+          const payload = populatedNotification || existingNotif;
+          io.to(`user:${recipientIdStr}`).emit('notification:new', payload);
+          io.to(`user:${recipientIdStr}`).emit('notification:unread-count', { count: unreadCount });
+        }
+        return populatedNotification || existingNotif;
+      }
+    }
+
+    if (type === 'CONNECTION_REQUEST') {
+      const existingConnNotif = await Notification.findOne({
+        recipient,
+        sender,
+        type: 'CONNECTION_REQUEST',
+        status: 'pending'
+      });
+      if (existingConnNotif) {
+        return existingConnNotif;
       }
     }
 
@@ -66,13 +101,17 @@ const createAppNotification = async ({
 
     // Populate sender metadata if available
     let senderName = 'Campus Member';
-    let senderAvatar = recipientUser.avatarUrl || '';
+    let senderAvatar = '';
+    let senderDepartment = '';
+    let senderRole = '';
 
     if (sender) {
-      const senderUser = await User.findById(sender).select('fullName avatarUrl');
+      const senderUser = await User.findById(sender).select('fullName avatarUrl department role');
       if (senderUser) {
         senderName = senderUser.fullName || senderName;
-        senderAvatar = senderUser.avatarUrl || senderAvatar;
+        senderAvatar = senderUser.avatarUrl || '';
+        senderDepartment = senderUser.department || '';
+        senderRole = senderUser.role || '';
       }
     }
 
@@ -82,6 +121,8 @@ const createAppNotification = async ({
       sender: sender || undefined,
       senderName,
       senderAvatar,
+      senderDepartment,
+      senderRole,
       type,
       priority,
       title: title || 'Campus Alert',
@@ -89,23 +130,31 @@ const createAppNotification = async ({
       link,
       entityType,
       entityId: entityId ? entityId.toString() : '',
+      connection: entityType === 'connection' && entityId ? entityId : undefined,
+      status: status || 'pending',
       eventKey: eventKey || '',
       isRead: false
     });
+
+    // Populate sender metadata for socket payload
+    const populatedNotification = await Notification.findById(notification._id)
+      .populate('sender', 'fullName role avatarUrl department email');
 
     // 5. Multi-Socket Realtime Delivery & Unread Count Update
     const unreadCount = await Notification.countDocuments({ recipient, isRead: false });
 
     const io = getIO();
     if (io) {
-      io.to(`user:${recipientIdStr}`).emit('notification:new', notification);
+      const payload = populatedNotification || notification;
+      io.to(`user:${recipientIdStr}`).emit('notification:new', payload);
       io.to(`user:${recipientIdStr}`).emit('notification:unread-count', { count: unreadCount });
+      console.log(`🔔 Delivered real-time notification to user:${recipientIdStr} (type: ${type})`);
     }
 
     // Web Push Integration
-    sendWebPushNotification(recipient, notification).catch(() => {});
+    sendWebPushNotification(recipient, populatedNotification || notification).catch(() => {});
 
-    return notification;
+    return populatedNotification || notification;
   } catch (error) {
     console.error('Error creating app notification:', error.message);
     return null;

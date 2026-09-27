@@ -25,7 +25,7 @@ const getNotifications = async (req, res) => {
     } else if (filter === 'mentions') {
       query.type = { $in: ['MENTION', 'mention', 'message_mention', 'discussion_mention'] };
     } else if (filter === 'connections') {
-      query.type = { $in: ['FOLLOW', 'connection', 'request_accepted', 'connection_request'] };
+      query.type = { $in: ['FOLLOW', 'connection', 'request_accepted', 'connection_request', 'CONNECTION_REQUEST', 'CONNECTION_ACCEPTED', 'MENTORSHIP_REQUEST', 'MENTORSHIP_ACCEPTED'] };
     } else if (filter === 'social') {
       query.type = { $in: ['POST_LIKE', 'like', 'POST_COMMENT', 'comment', 'COMMENT_REPLY', 'reply', 'POST_REPOST', 'repost'] };
     } else if (filter === 'groups') {
@@ -46,6 +46,41 @@ const getNotifications = async (req, res) => {
       .skip(skip)
       .limit(limitNum)
       .populate('sender', 'fullName role avatarUrl department email');
+
+    // Synchronize pending connection request status with Connection records
+    try {
+      const Connection = require('../models/Connection');
+      for (const notif of notifications) {
+        if ((notif.type === 'CONNECTION_REQUEST' || notif.entityType === 'connection') && notif.status === 'pending') {
+          let conn = null;
+          if (notif.entityId && mongoose.Types.ObjectId.isValid(notif.entityId)) {
+            conn = await Connection.findById(notif.entityId);
+          }
+          if (!conn && notif.sender) {
+            const senderId = notif.sender._id || notif.sender;
+            const ids = [userId.toString(), senderId.toString()].sort();
+            conn = await Connection.findOne({ relationshipKey: `${ids[0]}_${ids[1]}` });
+          }
+          if (conn && conn.status !== 'pending') {
+            notif.status = conn.status;
+            if (conn.status === 'accepted') {
+              notif.title = '🤝 Connection Accepted';
+              notif.content = `You are now connected with ${notif.sender?.fullName || notif.senderName || 'user'}.`;
+            } else if (conn.status === 'rejected') {
+              notif.title = 'Connection Request Declined';
+              notif.content = 'Connection request declined.';
+            }
+            Notification.findByIdAndUpdate(notif._id, {
+              status: notif.status,
+              title: notif.title,
+              content: notif.content
+            }).catch(() => {});
+          }
+        }
+      }
+    } catch (syncErr) {
+      console.warn('Status sync error in getNotifications:', syncErr.message);
+    }
 
     return res.status(200).json({
       success: true,
@@ -283,6 +318,56 @@ const updateNotificationPreferences = async (req, res) => {
   }
 };
 
+// @desc    Accept Connection Request directly from a Notification
+// @route   POST /api/notifications/:id/accept
+const acceptConnectionFromNotification = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const currentUserId = req.user._id;
+
+    const notif = await Notification.findById(id);
+    if (!notif) {
+      return res.status(404).json({ success: false, message: 'Notification not found.' });
+    }
+
+    if (notif.recipient.toString() !== currentUserId.toString()) {
+      return res.status(403).json({ success: false, message: 'Unauthorized action on notification.' });
+    }
+
+    req.params.requestId = notif.entityId || notif.sender;
+    const { acceptConnectionRequest } = require('./connectionController');
+    return acceptConnectionRequest(req, res);
+  } catch (error) {
+    console.error('Error accepting connection from notification:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Reject Connection Request directly from a Notification
+// @route   POST /api/notifications/:id/reject
+const rejectConnectionFromNotification = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const currentUserId = req.user._id;
+
+    const notif = await Notification.findById(id);
+    if (!notif) {
+      return res.status(404).json({ success: false, message: 'Notification not found.' });
+    }
+
+    if (notif.recipient.toString() !== currentUserId.toString()) {
+      return res.status(403).json({ success: false, message: 'Unauthorized action on notification.' });
+    }
+
+    req.params.requestId = notif.entityId || notif.sender;
+    const { rejectConnectionRequest } = require('./connectionController');
+    return rejectConnectionRequest(req, res);
+  } catch (error) {
+    console.error('Error rejecting connection from notification:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 module.exports = {
   getNotifications,
   getUnreadCount,
@@ -293,5 +378,7 @@ module.exports = {
   subscribeWebPush,
   unsubscribeWebPush,
   getNotificationPreferences,
-  updateNotificationPreferences
+  updateNotificationPreferences,
+  acceptConnectionFromNotification,
+  rejectConnectionFromNotification
 };

@@ -78,6 +78,8 @@ async function runTestSuite() {
 
     // Clean previous test connection artifacts
     await Connection.deleteMany({});
+    const Notification = require('../server/models/Notification');
+    await Notification.deleteMany({});
 
     // --- SETUP TEST USERS ---
     const accA = await getAuthToken('net_user_a@psgcas.ac.in', 'Password123!', 'P11Net', 'Alice Student', 'student', 'Computer Science', '9876543220');
@@ -198,7 +200,7 @@ async function runTestSuite() {
 
     // --- SCENARIO 20: Connection Acceptance Notification ---
     const notifA = await apiCall('GET', '/notifications', null, userAToken);
-    assert(notifA.data.notifications.some(n => n.type === 'FOLLOW' && n.content.includes('accepted your connection')), 'Connection acceptance delivered FOLLOW notification to User A');
+    assert(notifA.data.notifications.some(n => (n.type === 'FOLLOW' || n.type === 'CONNECTION_ACCEPTED') && n.content.includes('accepted your connection')), 'Connection acceptance delivered notification to User A');
 
     // --- SCENARIO 21: Profile Response Connection Status ---
     const profBConnected = await apiCall('GET', `/users/profile/${userB._id}`, null, userAToken);

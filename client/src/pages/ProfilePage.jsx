@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { io } from 'socket.io-client';
 import { useAuth } from '../context/AuthContext';
 import API from '../services/api';
 import PostCard from '../components/home/PostCard';
@@ -135,10 +136,11 @@ const ProfilePage = () => {
 
   // Real-Time Socket Connection for Relationship Changes
   useEffect(() => {
-    if (window.io && profile?._id) {
+    const socketCreator = io || window.io;
+    if (socketCreator && profile?._id) {
       const token = localStorage.getItem('hive_token');
       const socketUrl = import.meta.env.VITE_SOCKET_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5000' : window.location.origin);
-      const sk = window.io(socketUrl, {
+      const sk = socketCreator(socketUrl, {
         auth: { token },
         transports: ['websocket', 'polling']
       });
@@ -165,6 +167,37 @@ const ProfilePage = () => {
               };
             });
           }
+        }
+      });
+
+      sk.on('connection:accepted', (data) => {
+        if (!data || !data.connection) return;
+        const targetIdStr = profile._id.toString();
+        if (data.connection.requester?.toString() === targetIdStr || data.connection.recipient?.toString() === targetIdStr) {
+          setProfileData(prev => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              connectionStatus: 'connected',
+              isFollowing: true,
+              connectionsCount: (prev.connectionsCount || 0) + 1,
+              followersCount: (prev.followersCount || 0) + 1
+            };
+          });
+        }
+      });
+
+      sk.on('connection:rejected', (data) => {
+        if (!data || !data.connection) return;
+        const targetIdStr = profile._id.toString();
+        if (data.connection.requester?.toString() === targetIdStr || data.connection.recipient?.toString() === targetIdStr) {
+          setProfileData(prev => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              connectionStatus: 'not_connected'
+            };
+          });
         }
       });
 

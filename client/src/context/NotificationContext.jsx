@@ -70,9 +70,40 @@ export const NotificationProvider = ({ children }) => {
 
     newSocket.on('notification:new', (newNotif) => {
       console.log('🔔 Real-time notification received:', newNotif);
-      setNotifications((prev) => [newNotif, ...prev]);
-      setUnreadCount((prev) => prev + 1);
+      setNotifications((prev) => {
+        if (prev.some((n) => n._id === newNotif._id)) return prev;
+        return [newNotif, ...prev];
+      });
+      fetchUnreadCount();
       setToast(newNotif);
+    });
+
+    newSocket.on('notification:unread-count', ({ count }) => {
+      if (typeof count === 'number') {
+        setUnreadCount(count);
+      }
+    });
+
+    newSocket.on('notification:updated', (updatedNotif) => {
+      setNotifications((prev) =>
+        prev.map((n) => (n._id === updatedNotif._id ? { ...n, ...updatedNotif } : n))
+      );
+      fetchUnreadCount();
+    });
+
+    newSocket.on('connection:request', () => {
+      fetchUnreadCount();
+      fetchNotifications();
+    });
+
+    newSocket.on('connection:accepted', () => {
+      fetchUnreadCount();
+      fetchNotifications();
+    });
+
+    newSocket.on('connection:rejected', () => {
+      fetchUnreadCount();
+      fetchNotifications();
     });
 
     setSocket(newSocket);
@@ -120,6 +151,64 @@ export const NotificationProvider = ({ children }) => {
     }
   };
 
+  // Accept Connection Request directly from a Notification
+  const acceptConnection = async (notifId, connectionIdOrUserId) => {
+    try {
+      const idToCall = connectionIdOrUserId || notifId;
+      const res = await API.post(`/connections/accept/${idToCall}`);
+      if (res.data?.success) {
+        setNotifications((prev) =>
+          prev.map((n) =>
+            n._id === notifId
+              ? {
+                  ...n,
+                  status: 'accepted',
+                  isRead: true,
+                  title: '🤝 Connection Accepted',
+                  content: `You are now connected with ${n.sender?.fullName || n.senderName || 'user'}.`
+                }
+              : n
+          )
+        );
+        fetchUnreadCount();
+        return { success: true, data: res.data };
+      }
+      return { success: false, message: res.data?.message };
+    } catch (err) {
+      console.error('Accept connection error:', err);
+      return { success: false, message: err.response?.data?.message || err.message };
+    }
+  };
+
+  // Reject Connection Request directly from a Notification
+  const rejectConnection = async (notifId, connectionIdOrUserId) => {
+    try {
+      const idToCall = connectionIdOrUserId || notifId;
+      const res = await API.post(`/connections/reject/${idToCall}`);
+      if (res.data?.success) {
+        setNotifications((prev) =>
+          prev.map((n) =>
+            n._id === notifId
+              ? {
+                  ...n,
+                  status: 'rejected',
+                  isRead: true,
+                  title: 'Connection Request Declined',
+                  content: 'Connection request declined.'
+                }
+              : n
+          )
+        );
+        fetchUnreadCount();
+        return { success: true, data: res.data };
+      }
+      return { success: false, message: res.data?.message };
+    } catch (err) {
+      console.error('Reject connection error:', err);
+      return { success: false, message: err.response?.data?.message || err.message };
+    }
+  };
+
   return (
     <NotificationContext.Provider
       value={{
@@ -130,6 +219,8 @@ export const NotificationProvider = ({ children }) => {
         markAsRead,
         markAllAsRead,
         deleteNotification,
+        acceptConnection,
+        rejectConnection,
         fetchNotifications,
         fetchUnreadCount,
         socket

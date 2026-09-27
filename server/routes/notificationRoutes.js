@@ -10,7 +10,9 @@ const {
   subscribeWebPush,
   unsubscribeWebPush,
   getNotificationPreferences,
-  updateNotificationPreferences
+  updateNotificationPreferences,
+  acceptConnectionFromNotification,
+  rejectConnectionFromNotification
 } = require('../controllers/notificationController');
 const { protect } = require('../middleware/authMiddleware');
 
@@ -24,6 +26,10 @@ router.get('/', protect, getNotifications);
 router.get('/unread-count', protect, getUnreadCount);
 router.put('/mark-read', protect, markAllAsRead);
 router.put('/:id/read', protect, markSingleRead);
+router.post('/:id/accept', protect, acceptConnectionFromNotification);
+router.post('/:id/reject', protect, rejectConnectionFromNotification);
+router.post('/:id/accept-connection', protect, acceptConnectionFromNotification);
+router.post('/:id/reject-connection', protect, rejectConnectionFromNotification);
 router.delete('/:id', protect, deleteNotification);
 
 module.exports = router;

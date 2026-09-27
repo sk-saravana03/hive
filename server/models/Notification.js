@@ -52,6 +52,24 @@ const notificationSchema = new mongoose.Schema(
       type: String,
       default: ''
     },
+    status: {
+      type: String,
+      enum: ['pending', 'accepted', 'rejected', 'none'],
+      default: 'pending',
+      index: true
+    },
+    senderDepartment: {
+      type: String,
+      default: ''
+    },
+    senderRole: {
+      type: String,
+      default: ''
+    },
+    connection: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Connection'
+    },
     eventKey: {
       type: String,
       index: true,
