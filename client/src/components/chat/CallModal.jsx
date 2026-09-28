@@ -6,7 +6,8 @@ import {
   VideoOff,
   PhoneOff,
   Users,
-  AlertCircle
+  AlertCircle,
+  ShieldCheck
 } from 'lucide-react';
 import API from '../../services/api';
 
@@ -68,7 +69,7 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
     return () => {
       isMounted = false;
       if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach(track => track.stop());
+        localStreamRef.current.getTracks().forEach((track) => track.stop());
         localStreamRef.current = null;
       }
     };
@@ -84,7 +85,7 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
 
     // Add local tracks to peer connection
     if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach(track => {
+      localStreamRef.current.getTracks().forEach((track) => {
         pc.addTrack(track, localStreamRef.current);
       });
     }
@@ -92,7 +93,7 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
     // Handle remote track
     pc.ontrack = (event) => {
       const remoteStream = event.streams[0] || new MediaStream([event.track]);
-      setRemoteStreams(prev => ({
+      setRemoteStreams((prev) => ({
         ...prev,
         [peerUserId]: remoteStream
       }));
@@ -117,7 +118,6 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
   useEffect(() => {
     if (!callRoom || !socket) return;
 
-    // Fetch call room details
     API.get(`/calls/${callRoom._id}`)
       .then((res) => {
         if (res.data.success && res.data.callRoom) {
@@ -128,10 +128,9 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
 
     socket.emit('call:join-room', { roomId: callRoom._id });
 
-    // Handle incoming peer joined
     const handlePeerJoined = async (data) => {
       const peerId = data.peerId || data.userId;
-      if (!peerId || peerId === currentUser._id) return;
+      if (!peerId || peerId === currentUser?._id) return;
 
       if (data.participants) setParticipants(data.participants);
 
@@ -157,7 +156,7 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
           peerConnectionsRef.current[peerId].close();
           delete peerConnectionsRef.current[peerId];
         }
-        setRemoteStreams(prev => {
+        setRemoteStreams((prev) => {
           const next = { ...prev };
           delete next[peerId];
           return next;
@@ -166,9 +165,8 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
       if (data.participants) setParticipants(data.participants);
     };
 
-    // Handle incoming WebRTC offer
     const handleOffer = async (data) => {
-      if (data.senderId === currentUser._id) return;
+      if (data.senderId === currentUser?._id) return;
       try {
         const pc = createPeerConnection(data.senderId);
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer || data.signal));
@@ -186,9 +184,8 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
       }
     };
 
-    // Handle incoming WebRTC answer
     const handleAnswer = async (data) => {
-      if (data.senderId === currentUser._id) return;
+      if (data.senderId === currentUser?._id) return;
       try {
         const pc = peerConnectionsRef.current[data.senderId];
         if (pc && pc.signalingState !== 'stable') {
@@ -199,9 +196,8 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
       }
     };
 
-    // Handle incoming ICE candidate
     const handleIceCandidate = async (data) => {
-      if (data.senderId === currentUser._id) return;
+      if (data.senderId === currentUser?._id) return;
       try {
         const pc = peerConnectionsRef.current[data.senderId];
         if (pc && data.candidate) {
@@ -212,10 +208,9 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
       }
     };
 
-    // Handle media state changes
     const handleMediaStateChanged = (data) => {
-      setParticipants(prev =>
-        prev.map(p => {
+      setParticipants((prev) =>
+        prev.map((p) => {
           if ((p.user?._id || p.user).toString() === data.userId.toString()) {
             return { ...p, isMuted: data.isMuted, isCameraOff: data.isCameraOff };
           }
@@ -250,8 +245,7 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
       socket.off('call:signal');
       socket.off('call:media-state-changed', handleMediaStateChanged);
 
-      // Cleanup peer connections
-      Object.values(peerConnectionsRef.current).forEach(pc => pc.close());
+      Object.values(peerConnectionsRef.current).forEach((pc) => pc.close());
       peerConnectionsRef.current = {};
     };
   }, [callRoom, socket, currentUser]);
@@ -262,7 +256,7 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
     setIsMuted(nextState);
 
     if (localStreamRef.current) {
-      localStreamRef.current.getAudioTracks().forEach(track => {
+      localStreamRef.current.getAudioTracks().forEach((track) => {
         track.enabled = !nextState;
       });
     }
@@ -281,7 +275,7 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
     setIsCameraOff(nextState);
 
     if (localStreamRef.current) {
-      localStreamRef.current.getVideoTracks().forEach(track => {
+      localStreamRef.current.getVideoTracks().forEach((track) => {
         track.enabled = !nextState;
       });
     }
@@ -304,9 +298,9 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
       console.warn('Error leaving call room:', err.message);
     } finally {
       if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach(track => track.stop());
+        localStreamRef.current.getTracks().forEach((track) => track.stop());
       }
-      Object.values(peerConnectionsRef.current).forEach(pc => pc.close());
+      Object.values(peerConnectionsRef.current).forEach((pc) => pc.close());
       peerConnectionsRef.current = {};
 
       if (onClose) onClose();
@@ -317,43 +311,107 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Active Hive Call Session"
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 9999,
-        background: 'rgba(10, 15, 29, 0.96)',
+        zIndex: 99999,
+        background: 'rgba(10, 14, 26, 0.94)',
         backdropFilter: 'blur(16px)',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
         padding: '24px',
-        color: '#ffffff'
+        color: '#ffffff',
+        fontFamily: 'var(--font-main)'
       }}
     >
       {/* HEADER BAR */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '12px'
+        }}
+      >
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{ padding: '8px 14px', background: 'rgba(255,255,255,0.1)', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Users size={18} />
-            <span style={{ fontSize: '0.9rem', fontWeight: '700' }}>
-              {callRoom.title || 'Hive Call Room'} ({participants.length} Active)
+          <div
+            style={{
+              padding: '8px 16px',
+              background: 'rgba(255, 255, 255, 0.08)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
+              borderRadius: '12px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px'
+            }}
+          >
+            <Users size={18} color="var(--accent-primary)" />
+            <span style={{ fontSize: '0.92rem', fontWeight: '700', fontFamily: 'var(--font-heading)' }}>
+              {callRoom.title || 'Hive Communication Session'}
+            </span>
+            <span
+              style={{
+                fontSize: '0.75rem',
+                background: 'rgba(37, 99, 235, 0.25)',
+                color: '#60a5fa',
+                padding: '2px 8px',
+                borderRadius: '8px',
+                fontWeight: '600'
+              }}
+            >
+              {participants.length} Active
             </span>
           </div>
-          <span style={{ fontSize: '0.75rem', padding: '4px 12px', background: 'rgba(34, 197, 94, 0.2)', color: '#4ade80', borderRadius: '12px', fontWeight: '700' }}>
-            ● Encrypted P2P WebRTC Connection Active
-          </span>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '0.75rem',
+              padding: '6px 12px',
+              background: 'rgba(34, 197, 94, 0.15)',
+              color: '#4ade80',
+              borderRadius: '12px',
+              fontWeight: '600',
+              border: '1px solid rgba(34, 197, 94, 0.25)'
+            }}
+          >
+            <ShieldCheck size={14} />
+            <span>Encrypted WebRTC Mesh Active</span>
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.7)' }}>Mesh Capacity: Max 10</span>
+          <span style={{ fontSize: '0.8rem', color: 'rgba(255, 255, 255, 0.65)' }}>
+            Max Capacity: 10 Peers
+          </span>
         </div>
       </div>
 
       {/* MEDIA ERROR BANNER */}
       {mediaError && (
-        <div style={{ margin: '12px 0', padding: '10px 16px', background: 'rgba(239, 68, 68, 0.2)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: '8px', color: '#fca5a5', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div
+          style={{
+            margin: '12px 0',
+            padding: '10px 16px',
+            background: 'rgba(239, 68, 68, 0.2)',
+            border: '1px solid rgba(239, 68, 68, 0.4)',
+            borderRadius: '12px',
+            color: '#fca5a5',
+            fontSize: '0.85rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px'
+          }}
+        >
           <AlertCircle size={16} />
-          <span>{mediaError} (Running in Simulated Signaling Fallback Mode)</span>
+          <span>{mediaError}</span>
         </div>
       )}
 
@@ -363,7 +421,12 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
           flex: 1,
           margin: '20px 0',
           display: 'grid',
-          gridTemplateColumns: participants.length <= 2 ? '1fr 1fr' : 'repeat(auto-fit, minmax(240px, 1fr))',
+          gridTemplateColumns:
+            participants.length <= 1
+              ? '1fr'
+              : participants.length === 2
+              ? 'repeat(auto-fit, minmax(320px, 1fr))'
+              : 'repeat(auto-fit, minmax(260px, 1fr))',
           gap: '16px',
           alignItems: 'center',
           justifyContent: 'center',
@@ -372,7 +435,7 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
       >
         {participants.map((p, idx) => {
           const pUserId = (p.user?._id || p.user).toString();
-          const isMe = pUserId === currentUser?._id.toString();
+          const isMe = pUserId === currentUser?._id?.toString();
           const remoteStream = remoteStreams[pUserId];
 
           return (
@@ -380,30 +443,43 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
               key={pUserId || idx}
               style={{
                 position: 'relative',
-                height: '240px',
-                borderRadius: '16px',
-                background: 'rgba(30, 41, 59, 0.8)',
+                height: participants.length <= 2 ? '380px' : '260px',
+                borderRadius: '18px',
+                background: 'rgba(20, 26, 42, 0.85)',
                 border: '1px solid rgba(255, 255, 255, 0.12)',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                overflow: 'hidden'
+                overflow: 'hidden',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4)'
               }}
             >
               {(isMe && isCameraOff) || (!isMe && (p.isCameraOff || !remoteStream)) ? (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px' }}>
                   <img
-                    src={p.avatar || currentUser?.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${p.name || 'User'}`}
+                    src={p.avatar || currentUser?.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${p.name || 'Peer'}`}
                     alt={p.name}
-                    style={{ width: '72px', height: '72px', borderRadius: '50%', border: '2px solid rgba(255,255,255,0.2)' }}
+                    style={{
+                      width: '80px',
+                      height: '80px',
+                      borderRadius: '50%',
+                      objectFit: 'cover',
+                      border: '3px solid var(--accent-primary)',
+                      background: 'rgba(255, 255, 255, 0.05)'
+                    }}
                   />
-                  <span style={{ fontSize: '0.9rem', fontWeight: '700', color: '#f8fafc' }}>
-                    {p.name || (isMe ? currentUser?.fullName : 'Campus Member')}
-                  </span>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: '0.96rem', fontWeight: '700', color: '#f8fafc' }}>
+                      {p.name || (isMe ? currentUser?.fullName : 'Campus Member')}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '2px' }}>
+                      {isMe ? 'You' : 'Connected Peer'}
+                    </div>
+                  </div>
                 </div>
               ) : (
-                <div style={{ width: '100%', height: '100%', background: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ width: '100%', height: '100%', background: '#090d16', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <video
                     ref={(el) => {
                       if (isMe) {
@@ -422,9 +498,24 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
               )}
 
               {/* NAME BADGE */}
-              <div style={{ position: 'absolute', bottom: '12px', left: '12px', background: 'rgba(0,0,0,0.6)', padding: '4px 10px', borderRadius: '8px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span>{p.name || (isMe ? currentUser?.fullName : 'Member')}</span>
-                {p.isMuted && <MicOff size={12} color="#ef4444" />}
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: '14px',
+                  left: '14px',
+                  background: 'rgba(0, 0, 0, 0.65)',
+                  backdropFilter: 'blur(8px)',
+                  padding: '6px 12px',
+                  borderRadius: '10px',
+                  fontSize: '0.8rem',
+                  fontWeight: '600',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px'
+                }}
+              >
+                <span>{p.name || (isMe ? `${currentUser?.fullName} (You)` : 'Member')}</span>
+                {p.isMuted && <MicOff size={14} color="#ef4444" />}
               </div>
             </div>
           );
@@ -432,39 +523,57 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
       </div>
 
       {/* CONTROLS BAR */}
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '16px' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          gap: '18px',
+          padding: '12px 24px',
+          background: 'rgba(255, 255, 255, 0.06)',
+          backdropFilter: 'blur(12px)',
+          borderRadius: '24px',
+          width: 'fit-content',
+          margin: '0 auto',
+          border: '1px solid rgba(255, 255, 255, 0.1)'
+        }}
+      >
         <button
           onClick={handleToggleMute}
+          aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
           style={{
             width: '48px',
             height: '48px',
             borderRadius: '50%',
             border: 'none',
-            background: isMuted ? '#ef4444' : 'rgba(255,255,255,0.15)',
+            background: isMuted ? '#ef4444' : 'rgba(255, 255, 255, 0.15)',
             color: '#ffffff',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            cursor: 'pointer'
+            cursor: 'pointer',
+            transition: 'all 0.15s ease'
           }}
-          title={isMuted ? 'Unmute Mic' : 'Mute Mic'}
+          title={isMuted ? 'Unmute Microphone' : 'Mute Microphone'}
         >
           {isMuted ? <MicOff size={20} /> : <Mic size={20} />}
         </button>
 
         <button
           onClick={handleToggleCamera}
+          aria-label={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
           style={{
             width: '48px',
             height: '48px',
             borderRadius: '50%',
             border: 'none',
-            background: isCameraOff ? '#ef4444' : 'rgba(255,255,255,0.15)',
+            background: isCameraOff ? '#ef4444' : 'rgba(255, 255, 255, 0.15)',
             color: '#ffffff',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            cursor: 'pointer'
+            cursor: 'pointer',
+            transition: 'all 0.15s ease'
           }}
           title={isCameraOff ? 'Turn Camera On' : 'Turn Camera Off'}
         >
@@ -473,6 +582,7 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
 
         <button
           onClick={handleLeaveCall}
+          aria-label="Leave call session"
           style={{
             width: '56px',
             height: '56px',
@@ -484,7 +594,8 @@ const CallModal = ({ callRoom, currentUser, socket, onClose }) => {
             alignItems: 'center',
             justifyContent: 'center',
             cursor: 'pointer',
-            boxShadow: '0 4px 14px rgba(220, 38, 38, 0.4)'
+            boxShadow: '0 6px 20px rgba(220, 38, 38, 0.45)',
+            transition: 'all 0.15s ease'
           }}
           title="Leave Call"
         >
