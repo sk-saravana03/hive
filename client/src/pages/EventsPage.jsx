@@ -18,7 +18,9 @@ import {
   Trash2,
   ExternalLink,
   ChevronRight,
-  Info
+  Info,
+  CalendarDays,
+  Sparkles
 } from 'lucide-react';
 import API from '../services/api';
 
@@ -34,13 +36,21 @@ const EVENT_TYPES = [
   { value: 'other', label: 'Other' }
 ];
 
+const TABS = [
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'today', label: 'Today' },
+  { id: 'past', label: 'Past' },
+  { id: 'my_registered', label: 'My Registrations' },
+  { id: 'my_organized', label: 'My Events' }
+];
+
 export default function EventsPage() {
   const [activeTab, setActiveTab] = useState('upcoming');
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedType, setSelectedType] = useState('all');
-  
+
   // Modals state
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -67,7 +77,7 @@ export default function EventsPage() {
   });
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [rsvpLoading, setRsvpLoading] = useState(false);
+  const [rsvpLoadingId, setRsvpLoadingId] = useState(null);
 
   useEffect(() => {
     fetchEvents();
@@ -111,36 +121,56 @@ export default function EventsPage() {
     }
   };
 
-  const handleRegister = async (eventId) => {
-    setRsvpLoading(true);
+  const handleQuickRegister = async (eventId, e) => {
+    if (e) e.stopPropagation();
+    setRsvpLoadingId(eventId);
     try {
       const res = await API.post(`/events/${eventId}/register`);
       if (res.data.success) {
-        setUserRegistration({ isRegistered: true, status: 'registered' });
-        // Refresh event details and main list
-        handleOpenDetail(eventId);
-        fetchEvents();
+        setEvents((prev) =>
+          prev.map((ev) =>
+            ev._id === eventId
+              ? { ...ev, isRegistered: true, attendeesCount: (ev.attendeesCount || 0) + 1 }
+              : ev
+          )
+        );
+        if (selectedEvent && selectedEvent._id === eventId) {
+          setUserRegistration({ isRegistered: true, status: 'registered' });
+          setSelectedEvent((prev) => ({ ...prev, attendeesCount: (prev.attendeesCount || 0) + 1 }));
+        }
       }
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to register');
     } finally {
-      setRsvpLoading(false);
+      setRsvpLoadingId(null);
     }
   };
 
-  const handleCancelRegistration = async (eventId) => {
-    setRsvpLoading(true);
+  const handleQuickCancelRegistration = async (eventId, e) => {
+    if (e) e.stopPropagation();
+    setRsvpLoadingId(eventId);
     try {
       const res = await API.post(`/events/${eventId}/cancel-registration`);
       if (res.data.success) {
-        setUserRegistration({ isRegistered: false, status: 'cancelled' });
-        handleOpenDetail(eventId);
-        fetchEvents();
+        setEvents((prev) =>
+          prev.map((ev) =>
+            ev._id === eventId
+              ? { ...ev, isRegistered: false, attendeesCount: Math.max(0, (ev.attendeesCount || 1) - 1) }
+              : ev
+          )
+        );
+        if (selectedEvent && selectedEvent._id === eventId) {
+          setUserRegistration({ isRegistered: false, status: 'cancelled' });
+          setSelectedEvent((prev) => ({
+            ...prev,
+            attendeesCount: Math.max(0, (prev.attendeesCount || 1) - 1)
+          }));
+        }
       }
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to cancel registration');
     } finally {
-      setRsvpLoading(false);
+      setRsvpLoadingId(null);
     }
   };
 
@@ -196,57 +226,140 @@ export default function EventsPage() {
     }
   };
 
+  const formatEventDate = (dateStr) => {
+    if (!dateStr) return { month: 'TBD', day: '00', time: '', year: '' };
+    const d = new Date(dateStr);
+    const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+    return {
+      month: months[d.getMonth()] || 'UPC',
+      day: String(d.getDate()).padStart(2, '0'),
+      year: d.getFullYear(),
+      time: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-purple-800 rounded-2xl p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+    <div className="max-w-7xl mx-auto px-4 py-6" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      {/* 1. Header Banner */}
+      <div
+        className="hive-card"
+        style={{
+          padding: '28px',
+          borderRadius: '20px',
+          background: 'linear-gradient(135deg, rgba(37,99,235,0.12) 0%, rgba(124,58,237,0.12) 100%)',
+          border: '1px solid var(--border-subtle-gray)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '16px'
+        }}
+      >
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight flex items-center gap-3">
-            <Calendar className="w-8 h-8 text-yellow-400" /> Campus Events & Workshops
-          </h1>
-          <p className="mt-2 text-blue-100 max-w-2xl text-sm sm:text-base">
-            Discover workshops, hackathons, guest lectures, cultural fests, and sports meets across the institution.
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+            <div
+              style={{
+                width: '42px',
+                height: '42px',
+                borderRadius: '12px',
+                background: 'var(--accent-primary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#ffffff'
+              }}
+            >
+              <Calendar size={22} />
+            </div>
+            <h1 className="heading-font" style={{ fontSize: '1.6rem', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>
+              Campus Events & Workshops
+            </h1>
+          </div>
+          <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', margin: 0, maxWidth: '640px', lineHeight: 1.5 }}>
+            Discover and participate in workshops, hackathons, academic seminars, sports meets, and club activities across Hive.
           </p>
         </div>
+
         <button
           onClick={() => setShowCreateModal(true)}
-          className="inline-flex items-center gap-2 px-5 py-3 bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5"
+          className="hive-btn-primary"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 20px',
+            borderRadius: '12px',
+            fontSize: '0.88rem',
+            fontWeight: 700,
+            cursor: 'pointer'
+          }}
         >
-          <Plus className="w-5 h-5" /> Host an Event
+          <Plus size={18} /> Host an Event
         </button>
       </div>
 
-      {/* Navigation Tabs & Search Toolbar */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-md space-y-4">
-        <div className="flex flex-col sm:flex-row justify-between gap-4 border-b border-slate-800 pb-4">
-          <div className="flex flex-wrap gap-2">
-            {[
-              { id: 'upcoming', label: 'Upcoming Events' },
-              { id: 'past', label: 'Past Events' },
-              { id: 'my_registered', label: 'My Registrations' },
-              { id: 'my_organized', label: 'My Events' }
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
-                  activeTab === tab.id
-                    ? 'bg-blue-600 text-white shadow'
-                    : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+      {/* 2. Navigation Tabs & Search Controls */}
+      <div
+        className="hive-card"
+        style={{
+          padding: '16px 20px',
+          borderRadius: '16px',
+          border: '1px solid var(--border-subtle-gray)'
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '14px',
+            paddingBottom: '14px',
+            borderBottom: '1px solid var(--border-subtle-gray)'
+          }}
+        >
+          {/* Tab Selection */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            {TABS.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: '10px',
+                    fontSize: '0.84rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                    border: isActive ? '1px solid var(--accent-primary)' : '1px solid var(--border-subtle-gray)',
+                    background: isActive ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                    color: isActive ? '#ffffff' : 'var(--text-secondary)'
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
-          {/* Filter Dropdown */}
-          <div className="flex items-center gap-2">
-            <Filter className="w-4 h-4 text-slate-400" />
+          {/* Event Type Filter */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Filter size={15} color="var(--text-muted)" />
             <select
               value={selectedType}
               onChange={(e) => setSelectedType(e.target.value)}
-              className="bg-slate-800 border border-slate-700 text-slate-200 text-sm rounded-xl px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              style={{
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle-gray)',
+                color: 'var(--text-primary)',
+                fontSize: '0.84rem',
+                borderRadius: '10px',
+                padding: '7px 12px',
+                outline: 'none',
+                cursor: 'pointer'
+              }}
             >
               {EVENT_TYPES.map((t) => (
                 <option key={t.value} value={t.value}>
@@ -258,100 +371,336 @@ export default function EventsPage() {
         </div>
 
         {/* Search Bar */}
-        <form onSubmit={handleSearchSubmit} className="relative">
+        <form onSubmit={handleSearchSubmit} style={{ position: 'relative', marginTop: '14px' }}>
+          <Search
+            size={16}
+            style={{
+              position: 'absolute',
+              left: '14px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              color: 'var(--text-muted)'
+            }}
+          />
           <input
             type="text"
-            placeholder="Search events by title, organizer, location, or topic..."
+            placeholder="Search events by title, organizer, location, or department..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-11 pr-24 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+            style={{
+              width: '100%',
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border-subtle-gray)',
+              borderRadius: '12px',
+              padding: '10px 90px 10px 42px',
+              fontSize: '0.88rem',
+              color: 'var(--text-primary)',
+              outline: 'none',
+              boxSizing: 'border-box'
+            }}
           />
-          <Search className="w-5 h-5 text-slate-500 absolute left-3.5 top-2.5" />
           <button
             type="submit"
-            className="absolute right-2 top-1.5 px-4 py-1 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs rounded-lg transition"
+            style={{
+              position: 'absolute',
+              right: '6px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              background: 'var(--accent-primary)',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: '8px',
+              padding: '6px 14px',
+              fontSize: '0.8rem',
+              fontWeight: 700,
+              cursor: 'pointer'
+            }}
           >
             Search
           </button>
         </form>
       </div>
 
-      {/* Events Grid */}
+      {/* 3. Events Grid */}
       {loading ? (
-        <div className="text-center py-16">
-          <div className="animate-spin w-10 h-10 border-4 border-blue-500 border-t-transparent rounded-full mx-auto"></div>
-          <p className="mt-4 text-slate-400 text-sm">Loading campus events...</p>
+        <div style={{ textAlign: 'center', padding: '60px 0' }}>
+          <div
+            className="animate-spin"
+            style={{
+              width: '36px',
+              height: '36px',
+              border: '3px solid var(--accent-primary)',
+              borderTopColor: 'transparent',
+              borderRadius: '50%',
+              margin: '0 auto'
+            }}
+          />
+          <p style={{ marginTop: '14px', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+            Loading campus events...
+          </p>
         </div>
       ) : events.length === 0 ? (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center">
-          <Calendar className="w-16 h-16 text-slate-700 mx-auto mb-3" />
-          <h3 className="text-lg font-semibold text-slate-200">No events found</h3>
-          <p className="text-slate-400 text-sm mt-1">There are no events matching your criteria right now.</p>
+        <div
+          className="hive-card"
+          style={{
+            padding: '50px 20px',
+            textAlign: 'center',
+            borderRadius: '16px',
+            border: '1px solid var(--border-subtle-gray)'
+          }}
+        >
+          <CalendarDays size={48} color="var(--text-muted)" style={{ margin: '0 auto 12px auto' }} />
+          <h3 className="heading-font" style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '4px' }}>
+            No events found
+          </h3>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: 0 }}>
+            {activeTab === 'today'
+              ? 'No campus events scheduled for today. Check upcoming events!'
+              : activeTab === 'my_registered'
+              ? 'You have not registered for any events yet. Explore upcoming workshops and hackathons!'
+              : 'There are no events matching your selected criteria right now.'}
+          </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+            gap: '20px'
+          }}
+        >
           {events.map((event) => {
-            const startDate = new Date(event.startDate);
+            const dateInfo = formatEventDate(event.startDate);
+            const isRegistered = !!event.isRegistered;
+            const isPast = activeTab === 'past' || (event.endDate && new Date(event.endDate) < new Date());
+
             return (
               <div
                 key={event._id}
-                className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden hover:border-slate-700 transition-all flex flex-col justify-between shadow-lg"
+                className="hive-card"
+                style={{
+                  borderRadius: '16px',
+                  border: '1px solid var(--border-subtle-gray)',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  boxShadow: 'var(--shadow-sm)',
+                  transition: 'transform 0.15s ease, box-shadow 0.15s ease'
+                }}
               >
                 <div>
-                  {/* Event Cover Banner */}
-                  <div className="h-40 bg-gradient-to-br from-slate-800 to-indigo-950 relative p-4 flex flex-col justify-between">
-                    <div className="flex justify-between items-start">
-                      <span className="px-3 py-1 bg-blue-600/90 backdrop-blur-md text-white font-medium text-xs rounded-full uppercase tracking-wider shadow">
-                        {event.eventType}
+                  {/* Event Banner */}
+                  <div
+                    style={{
+                      height: '130px',
+                      background: event.coverImage
+                        ? `linear-gradient(to bottom, rgba(0,0,0,0.2), rgba(0,0,0,0.75)), url(${event.coverImage}) center/cover no-repeat`
+                        : `linear-gradient(135deg, #1e3a8a 0%, #312e81 50%, #4c1d95 100%)`,
+                      padding: '14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      position: 'relative'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span
+                        style={{
+                          background: 'rgba(37, 99, 235, 0.9)',
+                          backdropFilter: 'blur(4px)',
+                          color: '#ffffff',
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.5px',
+                          padding: '4px 10px',
+                          borderRadius: '8px'
+                        }}
+                      >
+                        {event.eventType || 'Event'}
                       </span>
+
                       {event.isOnline && (
-                        <span className="px-2.5 py-1 bg-emerald-600/90 backdrop-blur-md text-white font-medium text-xs rounded-full flex items-center gap-1">
-                          <Video className="w-3 h-3" /> Online
+                        <span
+                          style={{
+                            background: 'rgba(16, 185, 129, 0.9)',
+                            backdropFilter: 'blur(4px)',
+                            color: '#ffffff',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '4px 8px',
+                            borderRadius: '8px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}
+                        >
+                          <Video size={12} /> Virtual
                         </span>
                       )}
                     </div>
-                    <div className="bg-slate-950/80 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-800/80 inline-flex items-center gap-2 text-slate-200 text-xs w-max">
-                      <Calendar className="w-3.5 h-3.5 text-blue-400" />
-                      {startDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+
+                    {/* Date Pill inside Banner */}
+                    <div
+                      style={{
+                        background: 'rgba(0, 0, 0, 0.75)',
+                        backdropFilter: 'blur(6px)',
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(255, 255, 255, 0.15)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        color: '#ffffff',
+                        fontSize: '0.76rem',
+                        fontWeight: 600,
+                        width: 'max-content'
+                      }}
+                    >
+                      <Clock size={13} color="#60a5fa" />
+                      <span>
+                        {dateInfo.month} {dateInfo.day} • {dateInfo.time}
+                      </span>
                     </div>
                   </div>
 
-                  {/* Card Content */}
-                  <div className="p-5 space-y-3">
-                    <h3 className="text-lg font-bold text-white line-clamp-1 hover:text-blue-400 transition cursor-pointer" onClick={() => handleOpenDetail(event._id)}>
+                  {/* Body Content */}
+                  <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <h3
+                      className="heading-font"
+                      onClick={() => handleOpenDetail(event._id)}
+                      style={{
+                        fontSize: '1.05rem',
+                        fontWeight: 800,
+                        color: 'var(--text-primary)',
+                        margin: 0,
+                        cursor: 'pointer',
+                        lineHeight: 1.3
+                      }}
+                    >
                       {event.title}
                     </h3>
-                    <p className="text-slate-400 text-xs line-clamp-2 leading-relaxed">
+
+                    <p
+                      style={{
+                        fontSize: '0.8rem',
+                        color: 'var(--text-secondary)',
+                        margin: 0,
+                        lineHeight: 1.45,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden'
+                      }}
+                    >
                       {event.description}
                     </p>
 
-                    <div className="space-y-1.5 pt-2 border-t border-slate-800 text-xs text-slate-400">
-                      <div className="flex items-center gap-2">
-                        <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                        <span className="truncate">{event.location}</span>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px',
+                        paddingTop: '8px',
+                        borderTop: '1px solid var(--border-subtle-gray)',
+                        fontSize: '0.78rem',
+                        color: 'var(--text-secondary)'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <MapPin size={13} color="var(--text-muted)" />
+                        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {event.location}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Users className="w-3.5 h-3.5 text-slate-500" />
-                        <span>{event.attendeesCount} {event.capacity > 0 ? `/ ${event.capacity}` : ''} Registered</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Users size={13} color="var(--text-muted)" />
+                        <span>
+                          {event.attendeesCount || 0}{' '}
+                          {event.capacity > 0 ? `/ ${event.capacity}` : ''} Registered
+                        </span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Building className="w-3.5 h-3.5 text-slate-500" />
-                        <span>By {event.organizer || event.createdBy?.fullName}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Building size={13} color="var(--text-muted)" />
+                        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          Hosted by {event.organizer || event.createdBy?.fullName || 'Campus Organization'}
+                        </span>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Footer Action */}
-                <div className="px-5 py-3.5 bg-slate-950/60 border-t border-slate-800 flex justify-between items-center">
-                  <span className="text-xs text-slate-500">
-                    Status: <span className="font-semibold text-slate-300 capitalize">{event.status}</span>
-                  </span>
+                {/* Footer Actions */}
+                <div
+                  style={{
+                    padding: '12px 16px',
+                    borderTop: '1px solid var(--border-subtle-gray)',
+                    background: 'var(--bg-surface-hover)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px'
+                  }}
+                >
+                  {/* RSVP / Interested Button */}
+                  {!isPast && (
+                    isRegistered ? (
+                      <button
+                        onClick={(e) => handleQuickCancelRegistration(event._id, e)}
+                        disabled={rsvpLoadingId === event._id}
+                        style={{
+                          background: 'rgba(16, 185, 129, 0.12)',
+                          color: '#10b981',
+                          border: '1px solid rgba(16, 185, 129, 0.3)',
+                          borderRadius: '8px',
+                          padding: '6px 12px',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px'
+                        }}
+                      >
+                        <CheckCircle size={14} /> Registered
+                      </button>
+                    ) : (
+                      <button
+                        onClick={(e) => handleQuickRegister(event._id, e)}
+                        disabled={rsvpLoadingId === event._id}
+                        style={{
+                          background: 'var(--accent-primary)',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '8px',
+                          padding: '6px 12px',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {rsvpLoadingId === event._id ? 'Saving...' : 'Interested / RSVP'}
+                      </button>
+                    )
+                  )}
+
                   <button
                     onClick={() => handleOpenDetail(event._id)}
-                    className="px-3.5 py-1.5 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/30 rounded-lg text-xs font-semibold transition-all flex items-center gap-1"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--accent-primary)',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      marginLeft: 'auto'
+                    }}
                   >
-                    View Details <ChevronRight className="w-3.5 h-3.5" />
+                    View Details <ChevronRight size={14} />
                   </button>
                 </div>
               </div>
@@ -360,92 +709,202 @@ export default function EventsPage() {
         </div>
       )}
 
-      {/* Event Detail Modal */}
+      {/* 4. Event Detail Modal */}
       {selectedEvent && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-6 shadow-2xl relative">
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 100,
+            backgroundColor: 'rgba(0,0,0,0.7)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            className="hive-card"
+            style={{
+              maxWidth: '620px',
+              width: '100%',
+              borderRadius: '20px',
+              border: '1px solid var(--border-subtle-gray)',
+              padding: '24px',
+              position: 'relative',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: 'var(--shadow-md)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '18px'
+            }}
+          >
             <button
               onClick={() => setSelectedEvent(null)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white"
+              style={{
+                position: 'absolute',
+                top: '16px',
+                right: '16px',
+                background: 'none',
+                border: 'none',
+                color: 'var(--text-muted)',
+                cursor: 'pointer'
+              }}
             >
-              <XCircle className="w-6 h-6" />
+              <XCircle size={22} />
             </button>
 
-            <div className="space-y-2">
-              <span className="px-3 py-1 bg-blue-600/80 text-white font-semibold text-xs rounded-full uppercase">
-                {selectedEvent.eventType}
+            <div>
+              <span
+                style={{
+                  background: 'rgba(37, 99, 235, 0.1)',
+                  color: 'var(--accent-primary)',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  padding: '4px 10px',
+                  borderRadius: '6px'
+                }}
+              >
+                {selectedEvent.eventType || 'Campus Event'}
               </span>
-              <h2 className="text-2xl font-bold text-white">{selectedEvent.title}</h2>
-              <p className="text-xs text-slate-400">
-                Organized by <span className="text-slate-200 font-medium">{selectedEvent.organizer}</span>
+              <h2 className="heading-font" style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-primary)', margin: '8px 0 4px 0' }}>
+                {selectedEvent.title}
+              </h2>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: 0 }}>
+                Organized by <strong style={{ color: 'var(--text-primary)' }}>{selectedEvent.organizer}</strong>
               </p>
             </div>
 
-            <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2 text-sm text-slate-300">
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-blue-400" />
+            {/* Schedule & Location Box */}
+            <div
+              style={{
+                background: 'var(--bg-surface-hover)',
+                border: '1px solid var(--border-subtle-gray)',
+                borderRadius: '12px',
+                padding: '14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                fontSize: '0.84rem',
+                color: 'var(--text-primary)'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Calendar size={15} color="var(--accent-primary)" />
                 <span>
                   {new Date(selectedEvent.startDate).toLocaleString()} — {new Date(selectedEvent.endDate).toLocaleString()}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-emerald-400" />
-                <span>{selectedEvent.location} {selectedEvent.isOnline ? '(Online)' : ''}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <MapPin size={15} color="#10b981" />
+                <span>{selectedEvent.location} {selectedEvent.isOnline ? '(Virtual Event)' : ''}</span>
               </div>
               {selectedEvent.isOnline && selectedEvent.meetingUrl && (
-                <div className="flex items-center gap-2">
-                  <Video className="w-4 h-4 text-purple-400" />
-                  <a href={selectedEvent.meetingUrl} target="_blank" rel="noreferrer" className="text-blue-400 underline">
-                    {selectedEvent.meetingUrl}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Video size={15} color="#8b5cf6" />
+                  <a
+                    href={selectedEvent.meetingUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: 'var(--accent-primary)', textDecoration: 'underline' }}
+                  >
+                    Join Online Meeting
                   </a>
                 </div>
               )}
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-yellow-400" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Users size={15} color="#f59e0b" />
                 <span>
-                  {selectedEvent.attendeesCount} Registered {selectedEvent.capacity > 0 ? `(Capacity: ${selectedEvent.capacity})` : '(Unlimited Capacity)'}
+                  {selectedEvent.attendeesCount || 0} Registered{' '}
+                  {selectedEvent.capacity > 0 ? `(Capacity: ${selectedEvent.capacity})` : '(Unlimited capacity)'}
                 </span>
               </div>
             </div>
 
+            {/* Description */}
             <div>
-              <h4 className="text-sm font-semibold text-slate-200 mb-1">Description</h4>
-              <p className="text-sm text-slate-400 leading-relaxed whitespace-pre-line">
+              <h4 style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
+                Event Description
+              </h4>
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: 0, whiteSpace: 'pre-line' }}>
                 {selectedEvent.description}
               </p>
             </div>
 
-            {/* Registration Action Section */}
-            <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            {/* Action Bar */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingTop: '16px',
+                borderTop: '1px solid var(--border-subtle-gray)',
+                flexWrap: 'wrap',
+                gap: '10px'
+              }}
+            >
               {userRegistration?.isRegistered ? (
-                <div className="flex items-center gap-3">
-                  <span className="flex items-center gap-1.5 text-emerald-400 font-semibold text-sm">
-                    <CheckCircle className="w-5 h-5" /> You are Registered!
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#10b981', fontWeight: 700, fontSize: '0.84rem' }}>
+                    <CheckCircle size={16} /> You are Registered!
                   </span>
                   <button
-                    onClick={() => handleCancelRegistration(selectedEvent._id)}
-                    disabled={rsvpLoading}
-                    className="px-3.5 py-1.5 bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white border border-red-500/30 rounded-lg text-xs font-semibold transition"
+                    onClick={() => handleQuickCancelRegistration(selectedEvent._id)}
+                    disabled={rsvpLoadingId === selectedEvent._id}
+                    style={{
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      color: '#ef4444',
+                      border: '1px solid rgba(239, 68, 68, 0.3)',
+                      borderRadius: '8px',
+                      padding: '6px 12px',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
                   >
                     Cancel RSVP
                   </button>
                 </div>
               ) : (
                 <button
-                  onClick={() => handleRegister(selectedEvent._id)}
-                  disabled={rsvpLoading || selectedEvent.status !== 'published'}
-                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg transition"
+                  onClick={() => handleQuickRegister(selectedEvent._id)}
+                  disabled={rsvpLoadingId === selectedEvent._id || selectedEvent.status !== 'published'}
+                  style={{
+                    background: 'var(--accent-primary)',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '10px',
+                    padding: '8px 18px',
+                    fontSize: '0.85rem',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
                 >
-                  {rsvpLoading ? 'Processing...' : 'Register / RSVP Now'}
+                  {rsvpLoadingId === selectedEvent._id ? 'Processing...' : 'Register / RSVP Now'}
                 </button>
               )}
 
               {canManageSelected && (
                 <button
                   onClick={() => handleFetchAttendees(selectedEvent._id)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl flex items-center gap-1.5"
+                  style={{
+                    background: 'var(--bg-surface-hover)',
+                    border: '1px solid var(--border-subtle-gray)',
+                    color: 'var(--text-primary)',
+                    borderRadius: '8px',
+                    padding: '6px 12px',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
                 >
-                  <UserCheck className="w-4 h-4 text-blue-400" /> View Attendees List
+                  <UserCheck size={14} color="var(--accent-primary)" /> View Attendees
                 </button>
               )}
             </div>
@@ -453,32 +912,94 @@ export default function EventsPage() {
         </div>
       )}
 
-      {/* Attendees List Modal */}
+      {/* 5. Attendees List Modal */}
       {showAttendeesModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl relative max-h-[80vh] flex flex-col">
-            <div className="flex justify-between items-center border-b border-slate-800 pb-3">
-              <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                <Users className="w-5 h-5 text-blue-400" /> Registered Attendees ({attendees.length})
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 110,
+            backgroundColor: 'rgba(0,0,0,0.7)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            className="hive-card"
+            style={{
+              maxWidth: '520px',
+              width: '100%',
+              borderRadius: '20px',
+              border: '1px solid var(--border-subtle-gray)',
+              padding: '20px',
+              maxHeight: '80vh',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: 'var(--shadow-md)'
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingBottom: '12px',
+                borderBottom: '1px solid var(--border-subtle-gray)'
+              }}
+            >
+              <h3 className="heading-font" style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Users size={18} color="var(--accent-primary)" /> Registered Attendees ({attendees.length})
               </h3>
-              <button onClick={() => setShowAttendeesModal(false)} className="text-slate-400 hover:text-white">
-                <XCircle className="w-5 h-5" />
+              <button
+                onClick={() => setShowAttendeesModal(false)}
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+              >
+                <XCircle size={20} />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+            <div style={{ flex: 1, overflowY: 'auto', marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {attendeesLoading ? (
-                <p className="text-slate-400 text-center py-6 text-sm">Loading attendees...</p>
+                <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '20px 0' }}>Loading attendees...</p>
               ) : attendees.length === 0 ? (
-                <p className="text-slate-500 text-center py-6 text-sm">No registrations yet.</p>
+                <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '20px 0' }}>No registrations recorded yet.</p>
               ) : (
                 attendees.map((reg) => (
-                  <div key={reg._id} className="p-3 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between">
+                  <div
+                    key={reg._id}
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      background: 'var(--bg-surface-hover)',
+                      border: '1px solid var(--border-subtle-gray)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between'
+                    }}
+                  >
                     <div>
-                      <div className="font-semibold text-sm text-slate-200">{reg.user?.fullName}</div>
-                      <div className="text-xs text-slate-500">{reg.user?.email} • {reg.user?.role} ({reg.user?.department})</div>
+                      <div style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--text-primary)' }}>
+                        {reg.user?.fullName}
+                      </div>
+                      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                        {reg.user?.email} • {reg.user?.role} ({reg.user?.department || 'General'})
+                      </div>
                     </div>
-                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800">
+                    <span
+                      style={{
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                        background: 'rgba(16, 185, 129, 0.1)',
+                        color: '#10b981',
+                        border: '1px solid rgba(16, 185, 129, 0.25)'
+                      }}
+                    >
                       {reg.status}
                     </span>
                   </div>
@@ -489,160 +1010,324 @@ export default function EventsPage() {
         </div>
       )}
 
-      {/* Host Event Modal */}
+      {/* 6. Host Event Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-6 space-y-5 shadow-2xl relative my-8">
-            <div className="flex justify-between items-center border-b border-slate-800 pb-3">
-              <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                <Plus className="w-5 h-5 text-yellow-400" /> Host New Event
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 110,
+            backgroundColor: 'rgba(0,0,0,0.7)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            className="hive-card"
+            style={{
+              maxWidth: '580px',
+              width: '100%',
+              borderRadius: '20px',
+              border: '1px solid var(--border-subtle-gray)',
+              padding: '24px',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: 'var(--shadow-md)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px'
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingBottom: '12px',
+                borderBottom: '1px solid var(--border-subtle-gray)'
+              }}
+            >
+              <h2 className="heading-font" style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Plus size={20} color="var(--accent-primary)" /> Host New Campus Event
               </h2>
-              <button onClick={() => setShowCreateModal(false)} className="text-slate-400 hover:text-white">
-                <XCircle className="w-6 h-6" />
+              <button
+                onClick={() => setShowCreateModal(false)}
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+              >
+                <XCircle size={22} />
               </button>
             </div>
 
             {formError && (
-              <div className="p-3 bg-red-900/30 border border-red-500/50 rounded-xl text-red-300 text-xs">
+              <div
+                style={{
+                  padding: '10px 14px',
+                  background: 'rgba(239, 68, 68, 0.1)',
+                  border: '1px solid rgba(239, 68, 68, 0.3)',
+                  borderRadius: '10px',
+                  color: '#ef4444',
+                  fontSize: '0.8rem'
+                }}
+              >
                 {formError}
               </div>
             )}
 
-            <form onSubmit={handleCreateSubmit} className="space-y-4 text-sm">
+            <form onSubmit={handleCreateSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontSize: '0.84rem' }}>
               <div>
-                <label className="block text-slate-300 font-medium mb-1">Event Title *</label>
+                <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                  Event Title *
+                </label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. AI & Robotics National Hackathon 2026"
                   value={formData.title}
                   onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  style={{
+                    width: '100%',
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--border-subtle-gray)',
+                    borderRadius: '10px',
+                    padding: '8px 12px',
+                    color: 'var(--text-primary)',
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <div>
-                  <label className="block text-slate-300 font-medium mb-1">Event Type</label>
+                  <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                    Event Type
+                  </label>
                   <select
                     value={formData.eventType}
                     onChange={(e) => setFormData({ ...formData, eventType: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle-gray)',
+                      borderRadius: '10px',
+                      padding: '8px 12px',
+                      color: 'var(--text-primary)',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
                   >
-                    {EVENT_TYPES.filter(t => t.value !== 'all').map(t => (
-                      <option key={t.value} value={t.value}>{t.label}</option>
+                    {EVENT_TYPES.filter((t) => t.value !== 'all').map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-slate-300 font-medium mb-1">Organizer Name</label>
+                  <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                    Organizer / Host
+                  </label>
                   <input
                     type="text"
                     placeholder="e.g. Department of Computer Science"
                     value={formData.organizer}
                     onChange={(e) => setFormData({ ...formData, organizer: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle-gray)',
+                      borderRadius: '10px',
+                      padding: '8px 12px',
+                      color: 'var(--text-primary)',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-300 font-medium mb-1">Description *</label>
+                <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                  Description *
+                </label>
                 <textarea
                   required
                   rows={3}
-                  placeholder="Detailed description, agenda, eligibility, rules..."
+                  placeholder="Detailed description, agenda, eligibility, guidelines..."
                   value={formData.description}
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-slate-100 focus:border-blue-500 focus:outline-none resize-none"
+                  style={{
+                    width: '100%',
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--border-subtle-gray)',
+                    borderRadius: '10px',
+                    padding: '8px 12px',
+                    color: 'var(--text-primary)',
+                    outline: 'none',
+                    resize: 'none',
+                    boxSizing: 'border-box'
+                  }}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <div>
-                  <label className="block text-slate-300 font-medium mb-1">Start Date & Time *</label>
+                  <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                    Start Date & Time *
+                  </label>
                   <input
                     type="datetime-local"
                     required
                     value={formData.startDate}
                     onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle-gray)',
+                      borderRadius: '10px',
+                      padding: '8px 12px',
+                      color: 'var(--text-primary)',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300 font-medium mb-1">End Date & Time *</label>
+                  <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                    End Date & Time *
+                  </label>
                   <input
                     type="datetime-local"
                     required
                     value={formData.endDate}
                     onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle-gray)',
+                      borderRadius: '10px',
+                      padding: '8px 12px',
+                      color: 'var(--text-primary)',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <div>
-                  <label className="block text-slate-300 font-medium mb-1">Location *</label>
+                  <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                    Location / Venue *
+                  </label>
                   <input
                     type="text"
                     required
                     placeholder="e.g. Main Auditorium Hall B"
                     value={formData.location}
                     onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle-gray)',
+                      borderRadius: '10px',
+                      padding: '8px 12px',
+                      color: 'var(--text-primary)',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300 font-medium mb-1">Max Capacity (0 = Unlimited)</label>
+                  <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                    Max Capacity (0 = Unlimited)
+                  </label>
                   <input
                     type="number"
                     min="0"
                     value={formData.capacity}
                     onChange={(e) => setFormData({ ...formData, capacity: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle-gray)',
+                      borderRadius: '10px',
+                      padding: '8px 12px',
+                      color: 'var(--text-primary)',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
                   />
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 pt-1">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <input
                   type="checkbox"
-                  id="isOnline"
+                  id="modalIsOnline"
                   checked={formData.isOnline}
                   onChange={(e) => setFormData({ ...formData, isOnline: e.target.checked })}
-                  className="rounded bg-slate-950 border-slate-800 text-blue-600 focus:ring-blue-500"
                 />
-                <label htmlFor="isOnline" className="text-slate-300 text-xs font-medium cursor-pointer">
+                <label htmlFor="modalIsOnline" style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', cursor: 'pointer' }}>
                   This is a virtual / online event
                 </label>
               </div>
 
               {formData.isOnline && (
                 <div>
-                  <label className="block text-slate-300 font-medium mb-1">Meeting Link / URL</label>
+                  <label style={{ display: 'block', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                    Meeting URL / Link
+                  </label>
                   <input
                     type="url"
                     placeholder="https://meet.google.com/xyz-abc"
                     value={formData.meetingUrl}
                     onChange={(e) => setFormData({ ...formData, meetingUrl: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle-gray)',
+                      borderRadius: '10px',
+                      padding: '8px 12px',
+                      color: 'var(--text-primary)',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
                   />
                 </div>
               )}
 
-              <div className="pt-3 border-t border-slate-800 flex justify-end gap-3">
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle-gray)' }}>
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl"
+                  style={{
+                    background: 'var(--bg-surface-hover)',
+                    border: '1px solid var(--border-subtle-gray)',
+                    color: 'var(--text-secondary)',
+                    borderRadius: '8px',
+                    padding: '8px 16px',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl shadow-md transition"
+                  style={{
+                    background: 'var(--accent-primary)',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '8px',
+                    padding: '8px 18px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
                 >
                   {submitting ? 'Publishing...' : 'Publish Event'}
                 </button>

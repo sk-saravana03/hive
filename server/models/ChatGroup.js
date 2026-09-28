@@ -27,6 +27,11 @@ const chatGroupSchema = new mongoose.Schema(
       type: String,
       default: ''
     },
+    memberAccess: {
+      type: String,
+      enum: ['department_only', 'external_allowed'],
+      default: 'department_only'
+    },
     organization: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization'

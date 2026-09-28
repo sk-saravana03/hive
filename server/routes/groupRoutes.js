@@ -9,6 +9,7 @@ const {
   updateMusicState,
   addMembersToGroup,
   removeMemberFromGroup,
+  getEligibleMembers,
   joinGroup,
   leaveGroup,
   getJoinRequests,
@@ -22,6 +23,7 @@ router.use(protect);
 
 router.post('/', createGroup);
 router.get('/', getUserGroups);
+router.get('/:id/eligible-members', getEligibleMembers);
 router.get('/:id', requireGroupMembership(), getGroupById);
 router.put('/:id', updateGroup);
 router.delete('/:id', deleteGroup);

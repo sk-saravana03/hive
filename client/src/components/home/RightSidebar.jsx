@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import API from '../../services/api';
+import { useNotifications } from '../../context/NotificationContext';
 import {
   Calendar,
   Users,
@@ -15,6 +16,7 @@ import {
 
 const RightSidebar = ({ user, showToast }) => {
   const navigate = useNavigate();
+  const { socket } = useNotifications();
 
   const [suggestedUsers, setSuggestedUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
@@ -38,6 +40,12 @@ const RightSidebar = ({ user, showToast }) => {
         const res = await API.get('/posts/trending');
         if (res.data?.success && Array.isArray(res.data.tags)) {
           setTrendingTags(res.data.tags.slice(0, 5));
+        } else if (res.data?.success && Array.isArray(res.data.trending)) {
+          setTrendingTags(res.data.trending.slice(0, 5).map((t) => ({
+            tag: t.hashtag || t.canonical,
+            count: t.countNum,
+            category: t.category
+          })));
         } else {
           setTrendingTags([]);
         }
@@ -51,6 +59,28 @@ const RightSidebar = ({ user, showToast }) => {
 
     fetchTrending();
   }, []);
+
+  // Listen to Real-Time Trending Hashtag Updates via Socket.IO
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleTrendingUpdated = (data) => {
+      if (data?.trending && Array.isArray(data.trending)) {
+        setTrendingTags(
+          data.trending.slice(0, 5).map((t) => ({
+            tag: t.hashtag || t.canonical,
+            count: t.countNum,
+            category: t.category
+          }))
+        );
+      }
+    };
+
+    socket.on('hashtags:trending-updated', handleTrendingUpdated);
+    return () => {
+      socket.off('hashtags:trending-updated', handleTrendingUpdated);
+    };
+  }, [socket]);
 
   // Fetch Real Upcoming Events from Database
   useEffect(() => {

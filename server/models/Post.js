@@ -180,6 +180,13 @@ const postSchema = new mongoose.Schema(
         trim: true
       }
     ],
+    hashtags: [
+      {
+        type: String,
+        lowercase: true,
+        trim: true
+      }
+    ],
     structuredMentions: [
       {
         type: { type: String, default: 'mention' },

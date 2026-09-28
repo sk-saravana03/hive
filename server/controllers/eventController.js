@@ -198,7 +198,16 @@ const getEvents = async (req, res) => {
     }
 
     const now = new Date();
-    if (tab === 'upcoming') {
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+
+    if (tab === 'today') {
+      query.startDate = { $lte: endOfToday };
+      query.endDate = { $gte: startOfToday };
+      if (!status || status === 'published') {
+        query.status = { $nin: ['archived', 'cancelled'] };
+      }
+    } else if (tab === 'upcoming') {
       query.endDate = { $gte: now };
       if (!status || status === 'published') {
         query.status = { $nin: ['archived', 'cancelled'] };
@@ -252,13 +261,33 @@ const getEvents = async (req, res) => {
       .populate('createdBy', 'fullName handle avatarUrl role department')
       .populate('organization', 'name logo orgType');
 
+    // Enrich events with current user registration status
+    let userRegIds = new Set();
+    if (req.user && events.length > 0) {
+      const eventIds = events.map(e => e._id);
+      const userRegs = await EventRegistration.find({
+        event: { $in: eventIds },
+        user: req.user._id,
+        status: 'registered'
+      }).select('event').lean();
+      userRegIds = new Set(userRegs.map(r => r.event.toString()));
+    }
+
+    const enrichedEvents = events.map(evt => {
+      const eObj = evt.toObject ? evt.toObject() : evt;
+      return {
+        ...eObj,
+        isRegistered: userRegIds.has(evt._id.toString())
+      };
+    });
+
     return res.status(200).json({
       success: true,
-      count: events.length,
+      count: enrichedEvents.length,
       total,
       page: pageNum,
       pages: Math.ceil(total / limitNum),
-      events
+      events: enrichedEvents
     });
   } catch (error) {
     console.error('Error fetching events:', error);

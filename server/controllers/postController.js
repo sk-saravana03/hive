@@ -7,6 +7,7 @@ const { sendNotificationToUser } = require('../socket');
 const { sendWebPushNotification } = require('../utils/webPush');
 const { hasPermission, canDeletePost } = require('../config/permissions');
 const mongoose = require('mongoose');
+const { extractHashtags, recalculateAndBroadcastTrending } = require('../services/hashtagService');
 
 const isDbConnected = () => mongoose.connection.readyState === 1;
 
@@ -497,6 +498,9 @@ const createPost = async (req, res) => {
       };
     });
 
+    const extractedTags = extractHashtags(`${rawContent} ${tag || ''}`);
+    const canonicalHashtags = extractedTags.map(t => t.canonical);
+
     const newPost = await Post.create({
       author: user._id,
       createdBy: user._id,
@@ -521,8 +525,13 @@ const createPost = async (req, res) => {
       poll: formattedPoll,
       event: formattedEvent,
       mentions,
+      hashtags: canonicalHashtags,
       structuredMentions: resolvedStructuredMentions
     });
+
+    if (canonicalHashtags.length > 0) {
+      recalculateAndBroadcastTrending().catch(err => console.error('Error updating trending hashtags on post create:', err));
+    }
 
     if (formattedEvent && formattedEvent.title) {
       try {
@@ -638,10 +647,15 @@ const editPost = async (req, res) => {
     if (videoUrl !== undefined) post.videoUrl = videoUrl;
     if (visibility !== undefined) post.visibility = visibility;
 
+    const extracted = extractHashtags(`${post.content || ''} ${post.tag || ''}`);
+    post.hashtags = extracted.map(t => t.canonical);
+
     post.mediaType = post.videoUrl ? 'video' : (post.mediaUrl ? 'image' : 'none');
     post.isEdited = true;
 
     await post.save();
+
+    recalculateAndBroadcastTrending().catch(err => console.error('Error updating trending hashtags on edit:', err));
 
     return res.status(200).json({
       success: true,
@@ -676,6 +690,8 @@ const deletePost = async (req, res) => {
 
     await Post.findByIdAndDelete(req.params.id);
     await Comment.deleteMany({ post: req.params.id });
+
+    recalculateAndBroadcastTrending().catch(err => console.error('Error updating trending hashtags on delete:', err));
 
     return res.status(200).json({
       success: true,
@@ -1156,38 +1172,7 @@ const getComments = async (req, res) => {
 // @route   GET /api/posts/trending
 const getTrending = async (req, res) => {
   try {
-    const posts = await Post.find({ isDeleted: { $ne: true }, isArchived: { $ne: true } })
-      .select('content tag tags createdAt likes repliesCount')
-      .lean();
-
-    const tagStats = {};
-
-    posts.forEach((p) => {
-      const text = `${p.content || ''} ${p.tag || ''} ${(p.tags || []).join(' ')}`;
-      const foundTags = text.match(/#([a-zA-Z0-9_\u0900-\u097F]+)/g) || [];
-      const likes = (p.likes && p.likes.length) || 0;
-      const replies = p.repliesCount || 0;
-      const weight = 1 + likes * 2 + replies * 3;
-
-      foundTags.forEach((rawTag) => {
-        const tag = rawTag.trim();
-        if (!tagStats[tag]) {
-          tagStats[tag] = { count: 0, score: 0 };
-        }
-        tagStats[tag].count += 1;
-        tagStats[tag].score += weight;
-      });
-    });
-
-    const trending = Object.keys(tagStats)
-      .map((tag) => ({
-        hashtag: tag,
-        count: `${tagStats[tag].count.toLocaleString()} ${tagStats[tag].count === 1 ? 'Post' : 'Posts'}`,
-        countNum: tagStats[tag].count,
-        category: 'CAMPUS TRENDING'
-      }))
-      .sort((a, b) => tagStats[b.hashtag].score - tagStats[a.hashtag].score)
-      .slice(0, 8);
+    const trending = await recalculateAndBroadcastTrending();
 
     return res.status(200).json({
       success: true,

@@ -13,6 +13,7 @@ const createGroup = async (req, res) => {
       description,
       type = 'batch',
       department,
+      memberAccess = 'department_only',
       organization,
       categoryName = 'DISCUSSION',
       channelType = 'text',
@@ -103,6 +104,7 @@ const createGroup = async (req, res) => {
       description: (description || '').trim(),
       type: ['batch', 'department_group', 'club_channel', 'custom_group'].includes(type) ? type : 'custom_group',
       department: targetDept,
+      memberAccess: ['department_only', 'external_allowed'].includes(memberAccess) ? memberAccess : 'department_only',
       organization: targetOrgId,
       categoryName: (categoryName || 'DISCUSSION').trim(),
       channelType: ['text', 'voice', 'announcement'].includes(channelType) ? channelType : 'text',
@@ -289,6 +291,82 @@ const deleteGroup = async (req, res) => {
   }
 };
 
+// @desc    Search and retrieve eligible users to add based on group memberAccess rule
+// @route   GET /api/groups/:id/eligible-members
+const getEligibleMembers = async (req, res) => {
+  try {
+    const groupId = req.params.id;
+    const { q = '', page = 1, limit = 20 } = req.query;
+
+    const group = await ChatGroup.findById(groupId);
+    if (!group) {
+      return res.status(404).json({ success: false, message: 'Group not found' });
+    }
+
+    const user = req.user;
+    const { isManagementUser, isOrgAdmin } = require('../middleware/roleMiddleware');
+    const isMgmt = await isManagementUser(user._id);
+    const isGroupAdmin = (group.admins || []).some((a) => a.toString() === user._id.toString());
+    const isCreator = group.createdBy && group.createdBy.toString() === user._id.toString();
+    let isOrgAdminUser = false;
+    if (group.organization) {
+      isOrgAdminUser = await isOrgAdmin(user._id, group.organization);
+    }
+
+    if (!isGroupAdmin && !isCreator && !isMgmt && !isOrgAdminUser && user.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Forbidden: You do not have permission to manage members of this group' });
+    }
+
+    const existingMemberIds = (group.members || []).map((m) => m.toString());
+
+    let query = {
+      _id: { $nin: existingMemberIds },
+      isActive: { $ne: false }
+    };
+
+    // Rule 1: Department-only rule
+    const isDeptOnly = group.memberAccess === 'department_only' && group.department;
+    if (isDeptOnly) {
+      query.department = new RegExp(`^${group.department.trim()}$`, 'i');
+    }
+
+    // Rule 2: Search term query
+    if (q && q.trim()) {
+      const term = q.trim();
+      query.$or = [
+        { fullName: new RegExp(term, 'i') },
+        { email: new RegExp(term, 'i') },
+        { username: new RegExp(term, 'i') },
+        { rollNo: new RegExp(term, 'i') }
+      ];
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, Math.min(50, parseInt(limit, 10) || 20));
+    const skip = (pageNum - 1) * limitNum;
+
+    const total = await User.countDocuments(query);
+    const eligibleUsers = await User.find(query)
+      .select('fullName email username avatarUrl role department rollNo titleOrDesignation')
+      .sort({ fullName: 1 })
+      .skip(skip)
+      .limit(limitNum);
+
+    return res.status(200).json({
+      success: true,
+      eligibleUsers,
+      total,
+      page: pageNum,
+      pages: Math.ceil(total / limitNum),
+      groupRule: group.memberAccess || 'department_only',
+      groupDepartment: group.department || ''
+    });
+  } catch (error) {
+    console.error('Error fetching eligible members:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // @desc    Add member(s) to a Chat Group
 // @route   POST /api/groups/:id/members
 const addMembersToGroup = async (req, res) => {
@@ -321,14 +399,51 @@ const addMembersToGroup = async (req, res) => {
     }
 
     const existingMembers = new Set((group.members || []).map(m => m.toString()));
-    const newMembers = [];
+    const isDeptOnly = group.memberAccess === 'department_only' && group.department;
+    const targetUsers = await User.find({ _id: { $in: targets }, isActive: { $ne: false } });
 
-    for (const tId of targets) {
-      if (!existingMembers.has(tId.toString())) {
-        existingMembers.add(tId.toString());
-        group.members.push(tId);
-        newMembers.push(tId.toString());
+    const newMembers = [];
+    const ineligibleUsers = [];
+
+    for (const targetUser of targetUsers) {
+      const tIdStr = targetUser._id.toString();
+
+      // Check if already a member
+      if (existingMembers.has(tIdStr)) {
+        continue;
       }
+
+      // Enforce Department-Only Rule
+      if (isDeptOnly) {
+        const userDept = (targetUser.department || '').trim().toLowerCase();
+        const groupDept = group.department.trim().toLowerCase();
+        if (userDept !== groupDept) {
+          ineligibleUsers.push({
+            userId: targetUser._id,
+            name: targetUser.fullName,
+            department: targetUser.department
+          });
+          continue;
+        }
+      }
+
+      existingMembers.add(tIdStr);
+      group.members.push(targetUser._id);
+      newMembers.push(targetUser);
+    }
+
+    if (newMembers.length === 0) {
+      if (ineligibleUsers.length > 0) {
+        return res.status(403).json({
+          success: false,
+          message: `Forbidden: Group "${group.name}" is restricted to ${group.department} department members only. Selected user(s) belong to different departments.`,
+          ineligibleUsers
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: 'No new eligible members to add (selected users may already be members).'
+      });
     }
 
     await group.save();
@@ -338,7 +453,8 @@ const addMembersToGroup = async (req, res) => {
       .populate('members', 'fullName email role department avatarUrl titleOrDesignation');
 
     // Notify newly added members via Socket.IO & DB Notification
-    newMembers.forEach(async (nMId) => {
+    newMembers.forEach(async (targetMember) => {
+      const nMId = targetMember._id;
       emitToUser(nMId, 'group:member-added', { group: populatedGroup });
       try {
         const notif = await Notification.create({
@@ -651,6 +767,7 @@ module.exports = {
   updateMusicState,
   addMembersToGroup,
   removeMemberFromGroup,
+  getEligibleMembers,
   joinGroup,
   leaveGroup,
   getJoinRequests,

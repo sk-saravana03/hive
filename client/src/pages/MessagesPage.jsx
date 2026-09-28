@@ -19,6 +19,7 @@ import {
   Volume2,
   Music,
   Paperclip,
+  Shield,
   ShieldCheck,
   Trash2,
   Building,
@@ -56,6 +57,11 @@ const MessagesPage = () => {
   const [selectedGroup, setSelectedGroup] = useState(null);
   const [activeTabMode, setActiveTabMode] = useState('chat'); // 'chat' | 'music'
 
+  const canManageGroupMembers = isHODOrManagement || (selectedGroup && (
+    (selectedGroup.createdBy?._id && selectedGroup.createdBy._id.toString() === user?._id?.toString()) ||
+    (selectedGroup.createdBy && selectedGroup.createdBy.toString() === user?._id?.toString())
+  ));
+
   // Voice channel participants state
   const [voiceParticipantsMap, setVoiceParticipantsMap] = useState({});
   const [activeVoiceChannel, setActiveVoiceChannel] = useState(null);
@@ -73,10 +79,14 @@ const MessagesPage = () => {
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDesc, setNewGroupDesc] = useState('');
   const [newGroupType, setNewGroupType] = useState('batch');
+  const [newGroupMemberAccess, setNewGroupMemberAccess] = useState('department_only');
 
   // Add Member Form
   const [availableUsers, setAvailableUsers] = useState([]);
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
+  const [memberSearchQuery, setMemberSearchQuery] = useState('');
+  const [loadingEligible, setLoadingEligible] = useState(false);
+  const [addMemberError, setAddMemberError] = useState('');
 
   // Chat Stream State
   const [chatMessages, setChatMessages] = useState([]);
@@ -414,12 +424,14 @@ const MessagesPage = () => {
         name: newGroupName,
         description: newGroupDesc,
         type: newGroupType,
+        memberAccess: newGroupMemberAccess,
         department: user?.department,
         privacy: 'private'
       });
       if (res.data?.success) {
         setNewGroupName('');
         setNewGroupDesc('');
+        setNewGroupMemberAccess('department_only');
         setShowCreateGroupModal(false);
         fetchCommunitiesAndGroups();
       }
@@ -428,23 +440,37 @@ const MessagesPage = () => {
     }
   };
 
-  const handleOpenAddMemberModal = async () => {
+  const fetchEligibleMembers = async (search = '') => {
+    if (!selectedGroup?._id) return;
+    setLoadingEligible(true);
+    setAddMemberError('');
     try {
-      setShowAddMemberModal(true);
-      const res = await API.get(`/search?type=people&department=${encodeURIComponent(user?.department || '')}`);
-      if (res.data?.results?.people) {
-        const currentMemberIds = new Set((selectedGroup?.members || []).map((m) => (typeof m === 'object' ? m._id : m).toString()));
-        const filtered = res.data.results.people.filter((p) => !currentMemberIds.has(p._id.toString()));
-        setAvailableUsers(filtered);
+      const res = await API.get(`/groups/${selectedGroup._id}/eligible-members`, {
+        params: { q: search }
+      });
+      if (res.data?.success) {
+        setAvailableUsers(res.data.users || []);
       }
     } catch (err) {
-      console.error('Error fetching available users:', err);
+      console.error('Error fetching eligible users:', err);
+      setAddMemberError(err.response?.data?.message || 'Error fetching eligible users.');
+    } finally {
+      setLoadingEligible(false);
     }
+  };
+
+  const handleOpenAddMemberModal = () => {
+    setShowAddMemberModal(true);
+    setSelectedMemberIds([]);
+    setMemberSearchQuery('');
+    setAddMemberError('');
+    fetchEligibleMembers('');
   };
 
   const handleAddMembersSubmit = async (e) => {
     e.preventDefault();
     if (!selectedGroup?._id || selectedMemberIds.length === 0) return;
+    setAddMemberError('');
     try {
       const res = await API.post(`/groups/${selectedGroup._id}/members`, {
         memberIds: selectedMemberIds
@@ -456,7 +482,7 @@ const MessagesPage = () => {
         fetchCommunitiesAndGroups();
       }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to add members.');
+      setAddMemberError(err.response?.data?.message || 'Failed to add members.');
     }
   };
 
@@ -1227,6 +1253,19 @@ const MessagesPage = () => {
                     <span>Call</span>
                   </button>
 
+                  {/* Add Members Button for Groups */}
+                  {selectedGroup && canManageGroupMembers && (
+                    <button
+                      onClick={handleOpenAddMemberModal}
+                      className="btn-secondary"
+                      style={{ padding: '6px 12px', fontSize: '0.78rem', borderRadius: '18px', display: 'flex', alignItems: 'center', gap: '5px' }}
+                      title="Add Members to Group"
+                    >
+                      <UserPlus size={14} />
+                      <span>Add Members</span>
+                    </button>
+                  )}
+
                   {/* Member Panel Drawer Toggle for Groups */}
                   {selectedGroup && (
                     <button
@@ -1657,6 +1696,29 @@ const MessagesPage = () => {
               {selectedGroup.description || 'Academic coordination and project discussion group.'}
             </div>
 
+            {/* MEMBER ACCESS RULE BADGE */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 10px',
+                borderRadius: '8px',
+                background: selectedGroup.memberAccess === 'external_allowed' ? 'rgba(16, 185, 129, 0.08)' : 'rgba(37, 99, 235, 0.08)',
+                border: `1px solid ${selectedGroup.memberAccess === 'external_allowed' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(37, 99, 235, 0.2)'}`,
+                fontSize: '0.74rem',
+                fontWeight: 600,
+                color: selectedGroup.memberAccess === 'external_allowed' ? '#10b981' : 'var(--accent-primary)'
+              }}
+            >
+              <Shield size={14} />
+              <span>
+                {selectedGroup.memberAccess === 'external_allowed'
+                  ? 'External Members Allowed'
+                  : `Department Only (${selectedGroup.department || user?.department || 'Department'})`}
+              </span>
+            </div>
+
             <div style={{ height: '1px', background: 'var(--border-subtle-gray)' }} />
 
             {/* MEMBERS HEADER WITH ADD BUTTON */}
@@ -1664,7 +1726,7 @@ const MessagesPage = () => {
               <span style={{ fontSize: '0.74rem', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                 Members ({members.length})
               </span>
-              {isHODOrManagement && (
+              {canManageGroupMembers && (
                 <button
                   onClick={handleOpenAddMemberModal}
                   className="btn-secondary"
@@ -1773,6 +1835,18 @@ const MessagesPage = () => {
             </div>
 
             <div>
+              <label style={{ fontSize: '0.78rem', fontWeight: '600', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>Group Member Access Rule</label>
+              <select
+                className="hive-input"
+                value={newGroupMemberAccess}
+                onChange={(e) => setNewGroupMemberAccess(e.target.value)}
+              >
+                <option value="department_only">Department Only (Restricted to {user?.department || 'Department'} members)</option>
+                <option value="external_allowed">External Allowed (Any verified college member can join)</option>
+              </select>
+            </div>
+
+            <div>
               <label style={{ fontSize: '0.78rem', fontWeight: '600', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>Description</label>
               <textarea
                 className="hive-input"
@@ -1799,7 +1873,7 @@ const MessagesPage = () => {
       {/* ADD MEMBER MODAL */}
       {showAddMemberModal && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 99999, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
-          <form onSubmit={handleAddMembersSubmit} className="hive-card" style={{ width: '100%', maxWidth: '440px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <form onSubmit={handleAddMembersSubmit} className="hive-card" style={{ width: '100%', maxWidth: '460px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: '700', fontFamily: 'var(--font-heading)' }}>
                 Add Members to #{selectedGroup?.name}
@@ -1809,10 +1883,61 @@ const MessagesPage = () => {
               </button>
             </div>
 
+            {/* Access Rule Banner */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                background: selectedGroup?.memberAccess === 'external_allowed' ? 'rgba(16, 185, 129, 0.08)' : 'rgba(37, 99, 235, 0.08)',
+                border: `1px solid ${selectedGroup?.memberAccess === 'external_allowed' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(37, 99, 235, 0.2)'}`,
+                fontSize: '0.76rem',
+                fontWeight: 600,
+                color: selectedGroup?.memberAccess === 'external_allowed' ? '#10b981' : 'var(--accent-primary)'
+              }}
+            >
+              <Shield size={14} />
+              <span>
+                {selectedGroup?.memberAccess === 'external_allowed'
+                  ? 'External Allowed: You can add any registered Hive college user.'
+                  : `Department Only: Only students and staff from "${selectedGroup?.department || user?.department}" can be added.`}
+              </span>
+            </div>
+
+            {/* Search Input */}
+            <div style={{ position: 'relative' }}>
+              <Search size={14} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                className="hive-input"
+                style={{ paddingLeft: '34px', fontSize: '0.84rem' }}
+                placeholder="🔍 Search students or staff..."
+                value={memberSearchQuery}
+                onChange={(e) => {
+                  setMemberSearchQuery(e.target.value);
+                  fetchEligibleMembers(e.target.value);
+                }}
+              />
+            </div>
+
+            {/* Error Message Banner */}
+            {addMemberError && (
+              <div style={{ padding: '8px 12px', borderRadius: '8px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.25)', color: '#ef4444', fontSize: '0.78rem' }}>
+                {addMemberError}
+              </div>
+            )}
+
+            {/* Members List */}
             <div className="hive-chat-scrollable" style={{ maxHeight: '240px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {availableUsers.length === 0 ? (
-                <div style={{ padding: '20px', color: 'var(--text-muted)', fontSize: '0.84rem', textAlign: 'center' }}>
-                  No available department members found to add.
+              {loadingEligible ? (
+                <div style={{ padding: '24px', color: 'var(--text-muted)', fontSize: '0.84rem', textAlign: 'center' }}>
+                  Searching eligible members...
+                </div>
+              ) : availableUsers.length === 0 ? (
+                <div style={{ padding: '24px', color: 'var(--text-muted)', fontSize: '0.84rem', textAlign: 'center' }}>
+                  {memberSearchQuery ? 'No matching eligible members found.' : 'No available eligible members to add.'}
                 </div>
               ) : (
                 availableUsers.map((u) => {
@@ -1827,7 +1952,9 @@ const MessagesPage = () => {
                         padding: '8px 10px',
                         borderRadius: '8px',
                         background: isChecked ? 'var(--accent-light-blue)' : 'var(--bg-surface-secondary)',
-                        cursor: 'pointer'
+                        border: isChecked ? '1px solid var(--accent-primary)' : '1px solid var(--border-subtle-gray)',
+                        cursor: 'pointer',
+                        transition: 'background 0.15s ease'
                       }}
                     >
                       <input
@@ -1841,10 +1968,14 @@ const MessagesPage = () => {
                           }
                         }}
                       />
-                      <img src={u.avatarUrl} alt={u.fullName} style={{ width: '28px', height: '28px', borderRadius: '50%' }} />
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontSize: '0.84rem', fontWeight: '600', color: 'var(--text-primary)' }}>{u.fullName}</div>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{u.role} • {u.department}</div>
+                      <img src={u.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u.email}`} alt={u.fullName} style={{ width: '28px', height: '28px', borderRadius: '50%' }} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '0.84rem', fontWeight: '600', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {u.fullName}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {u.role} • {u.department || 'General'}
+                        </div>
                       </div>
                     </label>
                   );
@@ -1852,13 +1983,18 @@ const MessagesPage = () => {
               )}
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px' }}>
-              <button type="button" onClick={() => setShowAddMemberModal(false)} className="btn-ghost">
-                Cancel
-              </button>
-              <button type="submit" disabled={selectedMemberIds.length === 0} className="btn-primary">
-                Add Selected ({selectedMemberIds.length})
-              </button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', paddingTop: '8px', borderTop: '1px solid var(--border-subtle-gray)' }}>
+              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                {selectedMemberIds.length} user(s) selected
+              </span>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button type="button" onClick={() => setShowAddMemberModal(false)} className="btn-ghost">
+                  Cancel
+                </button>
+                <button type="submit" disabled={selectedMemberIds.length === 0} className="btn-primary">
+                  Add Selected ({selectedMemberIds.length})
+                </button>
+              </div>
             </div>
           </form>
         </div>
