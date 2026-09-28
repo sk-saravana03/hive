@@ -201,13 +201,37 @@ const ProfilePage = () => {
         }
       });
 
+      sk.on('connection:removed', (data) => {
+        if (!data) return;
+        const targetIdStr = profile._id.toString();
+        if (data.by?.toString() === targetIdStr || data.targetUserId?.toString() === targetIdStr || data.peerUserId?.toString() === targetIdStr) {
+          setProfileData(prev => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              connectionStatus: 'not_connected',
+              connectionsCount: data.connectionsCount !== undefined ? data.connectionsCount : Math.max(0, (prev.connectionsCount || 1) - 1),
+              followersCount: data.followersCount !== undefined ? data.followersCount : prev.followersCount,
+              followingCount: data.followingCount !== undefined ? data.followingCount : prev.followingCount
+            };
+          });
+        }
+      });
+
       sk.on('user:follow-updated', (data) => {
         if (!data) return;
+        const targetIdStr = profile._id.toString();
         if (data.followerId === authUser?._id && profile?._id) {
           setProfileData(prev => prev ? {
             ...prev,
             isFollowing: data.isFollowing,
             followersCount: data.followersCount !== undefined ? data.followersCount : prev.followersCount
+          } : prev);
+        } else if (data.targetUserId === targetIdStr || data.followerId === targetIdStr) {
+          setProfileData(prev => prev ? {
+            ...prev,
+            followersCount: data.followersCount !== undefined ? data.followersCount : prev.followersCount,
+            followingCount: data.followingCount !== undefined ? data.followingCount : prev.followingCount
           } : prev);
         }
       });

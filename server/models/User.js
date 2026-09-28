@@ -161,6 +161,19 @@ const userSchema = new mongoose.Schema(
         ref: 'User'
       }
     ],
+    // Independent manual follow tracking to preserve follows across connection lifecycles
+    manualFollowers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User'
+      }
+    ],
+    manualFollowing: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User'
+      }
+    ],
     profileVisibility: {
       type: String,
       enum: ['public', 'college_only', 'connections_only'],

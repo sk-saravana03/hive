@@ -134,6 +134,7 @@ app.use('/api/groups', require('./routes/groupRoutes'));
 app.use('/api/calls', require('./routes/callRoutes'));
 app.use('/api/events', require('./routes/eventRoutes'));
 app.use('/api/connections', require('./routes/connectionRoutes'));
+app.use('/api/network', require('./routes/connectionRoutes'));
 app.use('/api/analytics', require('./routes/analyticsRoutes'));
 app.use('/api/reports', require('./routes/reportRoutes'));
 app.use('/api/intelligence', require('./routes/intelligenceRoutes'));

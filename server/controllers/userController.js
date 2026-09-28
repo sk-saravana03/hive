@@ -367,8 +367,10 @@ const toggleFollowUser = async (req, res) => {
 
     if (isFollowing) {
       // Unfollow
-      targetUser.followers = targetUser.followers.filter(fId => fId.toString() !== currentUserId.toString());
-      currentUser.following = currentUser.following.filter(fId => fId.toString() !== targetUserId.toString());
+      targetUser.followers = (targetUser.followers || []).filter(fId => fId.toString() !== currentUserId.toString());
+      currentUser.following = (currentUser.following || []).filter(fId => fId.toString() !== targetUserId.toString());
+      targetUser.manualFollowers = (targetUser.manualFollowers || []).filter(fId => fId.toString() !== currentUserId.toString());
+      currentUser.manualFollowing = (currentUser.manualFollowing || []).filter(fId => fId.toString() !== targetUserId.toString());
       await targetUser.save();
       await currentUser.save();
 
@@ -378,6 +380,12 @@ const toggleFollowUser = async (req, res) => {
           isFollowing: false,
           followersCount: targetUser.followers.length,
           followingCount: targetUser.following.length
+        });
+        emitToUser(currentUserId, 'user:follow-updated', {
+          targetUserId,
+          isFollowing: false,
+          followersCount: currentUser.followers.length,
+          followingCount: currentUser.following.length
         });
       } catch (sErr) {}
 
@@ -412,8 +420,21 @@ const toggleFollowUser = async (req, res) => {
 
     if (!targetUser.followers) targetUser.followers = [];
     if (!currentUser.following) currentUser.following = [];
-    targetUser.followers.push(currentUserId);
-    currentUser.following.push(targetUserId);
+    if (!targetUser.manualFollowers) targetUser.manualFollowers = [];
+    if (!currentUser.manualFollowing) currentUser.manualFollowing = [];
+
+    if (!targetUser.followers.some(fId => fId.toString() === currentUserId.toString())) {
+      targetUser.followers.push(currentUserId);
+    }
+    if (!currentUser.following.some(fId => fId.toString() === targetUserId.toString())) {
+      currentUser.following.push(targetUserId);
+    }
+    if (!targetUser.manualFollowers.some(fId => fId.toString() === currentUserId.toString())) {
+      targetUser.manualFollowers.push(currentUserId);
+    }
+    if (!currentUser.manualFollowing.some(fId => fId.toString() === targetUserId.toString())) {
+      currentUser.manualFollowing.push(targetUserId);
+    }
 
     await targetUser.save();
     await currentUser.save();

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useNotifications } from '../context/NotificationContext';
 import API from '../services/api';
 import {
   Search as SearchIcon,
@@ -16,6 +17,7 @@ import {
   ArrowUpDown,
   UserPlus,
   UserCheck,
+  Check,
   X,
   Clock,
   Trash2,
@@ -92,6 +94,7 @@ const SORT_OPTIONS = {
 
 const SearchPage = () => {
   const { user } = useAuth();
+  const { socket } = useNotifications();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -312,25 +315,251 @@ const SearchPage = () => {
     setPage(1);
   };
 
-  // Connect/follow user
+  // Helper to update relationship status in state
+  const updateUserRelationshipState = useCallback((targetUserId, newStatus, newConnectionId = null, isConn = false) => {
+    const updateFn = (u) => {
+      if (!u) return u;
+      const uId = (u._id || u.id)?.toString();
+      if (uId === targetUserId.toString()) {
+        return {
+          ...u,
+          connectionStatus: newStatus,
+          connectionId: newConnectionId !== null ? newConnectionId : u.connectionId,
+          isConnected: isConn
+        };
+      }
+      return u;
+    };
+
+    setSuggestedUsers((prev) => prev.map(updateFn));
+    setResults((prev) => ({
+      ...prev,
+      people: (prev.people || []).map(updateFn),
+      all: (prev.all || []).map((item) =>
+        item.resultCategory === 'people' ? updateFn(item) : item
+      )
+    }));
+  }, []);
+
+  // Socket.IO real-time sync for connection & disconnect events
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleConnectionUpdate = (data) => {
+      if (!data) return;
+      const targetId = data.targetUserId || data.peerUserId || data.user?._id;
+      if (!targetId) return;
+
+      const status = data.connectionStatus || 'not_connected';
+      const connId = data.connectionId || null;
+      const isConn = status === 'connected';
+
+      updateUserRelationshipState(targetId, status, connId, isConn);
+    };
+
+    socket.on('connection:update', handleConnectionUpdate);
+    socket.on('connection:removed', handleConnectionUpdate);
+    socket.on('connection:accepted', handleConnectionUpdate);
+
+    return () => {
+      socket.off('connection:update', handleConnectionUpdate);
+      socket.off('connection:removed', handleConnectionUpdate);
+      socket.off('connection:accepted', handleConnectionUpdate);
+    };
+  }, [socket, updateUserRelationshipState]);
+
+  // Connect user -> sends real connection request (Transitions to pending_sent, NEVER optimistic connected)
   const handleConnectUser = async (targetUserId) => {
     try {
-      const res = await API.post(`/users/${targetUserId}/connect`);
+      const res = await API.post(`/connections/request/${targetUserId}`);
       if (res.data?.success) {
-        setSuggestedUsers((prev) =>
-          prev.map((u) => (u._id === targetUserId ? { ...u, isConnected: res.data.isFollowing } : u))
-        );
-        setResults((prev) => ({
-          ...prev,
-          people: prev.people.map((u) => (u._id === targetUserId ? { ...u, isConnected: res.data.isFollowing } : u)),
-          all: prev.all.map((item) =>
-            item.resultCategory === 'people' && item._id === targetUserId ? { ...item, isConnected: res.data.isFollowing } : item
-          )
-        }));
+        updateUserRelationshipState(targetUserId, 'pending_sent', res.data.connection?._id, false);
       }
     } catch (err) {
-      console.error('Error toggling user connection:', err);
+      console.error('Error sending connection request:', err);
+      alert(err.response?.data?.message || 'Failed to send connection request.');
     }
+  };
+
+  // Accept incoming connection request
+  const handleAcceptUser = async (connectionId, targetUserId) => {
+    try {
+      const reqId = connectionId || targetUserId;
+      const res = await API.post(`/connections/accept/${reqId}`);
+      if (res.data?.success) {
+        updateUserRelationshipState(targetUserId, 'connected', res.data.connection?._id || connectionId, true);
+      }
+    } catch (err) {
+      console.error('Error accepting connection request:', err);
+      alert(err.response?.data?.message || 'Failed to accept connection request.');
+    }
+  };
+
+  // Decline incoming connection request
+  const handleRejectUser = async (connectionId, targetUserId) => {
+    try {
+      const reqId = connectionId || targetUserId;
+      const res = await API.post(`/connections/reject/${reqId}`);
+      if (res.data?.success) {
+        updateUserRelationshipState(targetUserId, 'not_connected', null, false);
+      }
+    } catch (err) {
+      console.error('Error rejecting connection request:', err);
+      alert(err.response?.data?.message || 'Failed to reject connection request.');
+    }
+  };
+
+  // Cancel sent connection request
+  const handleCancelUser = async (connectionId, targetUserId) => {
+    try {
+      const reqId = connectionId || targetUserId;
+      const res = await API.post(`/connections/cancel/${reqId}`);
+      if (res.data?.success) {
+        updateUserRelationshipState(targetUserId, 'not_connected', null, false);
+      }
+    } catch (err) {
+      console.error('Error cancelling connection request:', err);
+      alert(err.response?.data?.message || 'Failed to cancel request.');
+    }
+  };
+
+  // Disconnect active connection
+  const handleDisconnectUser = async (targetUserId) => {
+    if (!window.confirm('Are you sure you want to disconnect from this person?')) return;
+    try {
+      const res = await API.delete(`/connections/${targetUserId}`);
+      if (res.data?.success) {
+        updateUserRelationshipState(targetUserId, 'not_connected', null, false);
+      }
+    } catch (err) {
+      console.error('Error disconnecting user:', err);
+      alert(err.response?.data?.message || 'Failed to disconnect.');
+    }
+  };
+
+  // Universal Render Helper for User Relationship Action Buttons
+  const renderConnectionButton = (p) => {
+    if (!p) return null;
+    const pId = p._id || p.id;
+    if (user && pId?.toString() === user._id?.toString()) return null;
+
+    const status = p.connectionStatus || (p.isConnected ? 'connected' : 'not_connected');
+
+    if (status === 'connected') {
+      return (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            handleDisconnectUser(pId);
+          }}
+          className="btn-secondary"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '6px 12px',
+            fontSize: '0.78rem',
+            fontWeight: '700',
+            borderRadius: '10px'
+          }}
+          title="Connected. Click to disconnect."
+        >
+          <UserCheck size={14} />
+          <span>Connected</span>
+        </button>
+      );
+    }
+
+    if (status === 'pending_sent' || status === 'pending_outgoing') {
+      return (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            handleCancelUser(p.connectionId, pId);
+          }}
+          className="btn-secondary"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '6px 12px',
+            fontSize: '0.78rem',
+            fontWeight: '700',
+            borderRadius: '10px',
+            opacity: 0.9
+          }}
+          title="Connection request pending. Click to cancel."
+        >
+          <Clock size={14} />
+          <span>Request Sent</span>
+        </button>
+      );
+    }
+
+    if (status === 'pending_received' || status === 'pending_incoming') {
+      return (
+        <div style={{ display: 'inline-flex', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
+          <button
+            onClick={() => handleAcceptUser(p.connectionId, pId)}
+            className="btn-primary"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '6px 10px',
+              fontSize: '0.76rem',
+              fontWeight: '700',
+              borderRadius: '8px'
+            }}
+            title="Accept connection request"
+          >
+            <Check size={13} />
+            <span>Accept</span>
+          </button>
+          <button
+            onClick={() => handleRejectUser(p.connectionId, pId)}
+            className="btn-secondary"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '6px 10px',
+              fontSize: '0.76rem',
+              fontWeight: '700',
+              borderRadius: '8px',
+              color: '#ef4444'
+            }}
+            title="Decline connection request"
+          >
+            <X size={13} />
+            <span>Decline</span>
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          handleConnectUser(pId);
+        }}
+        className="btn-primary"
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          padding: '6px 14px',
+          fontSize: '0.78rem',
+          fontWeight: '700',
+          borderRadius: '10px'
+        }}
+        title="Send connection request"
+      >
+        <UserPlus size={14} />
+        <span>Connect</span>
+      </button>
+    );
   };
 
   const handleClearRecent = async () => {
@@ -843,31 +1072,7 @@ const SearchPage = () => {
                       </div>
                     </div>
 
-                    <button
-                      onClick={() => handleConnectUser(p._id)}
-                      className={p.isConnected ? 'btn-secondary' : 'btn-primary'}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '6px 14px',
-                        fontSize: '0.78rem',
-                        fontWeight: '700',
-                        borderRadius: '10px'
-                      }}
-                    >
-                      {p.isConnected ? (
-                        <>
-                          <UserCheck size={14} />
-                          <span>Connected</span>
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus size={14} />
-                          <span>Connect</span>
-                        </>
-                      )}
-                    </button>
+                    {renderConnectionButton(p)}
                   </div>
                 ))}
               </div>
@@ -1028,13 +1233,7 @@ const SearchPage = () => {
                               </div>
                             </div>
 
-                            <button
-                              onClick={() => handleConnectUser(p._id)}
-                              className={p.isConnected ? 'btn-secondary' : 'btn-primary'}
-                              style={{ padding: '5px 12px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px', whiteSpace: 'nowrap' }}
-                            >
-                              {p.isConnected ? 'Connected' : 'Connect'}
-                            </button>
+                            {renderConnectionButton(p)}
                           </div>
                         ))}
                       </div>
@@ -1293,31 +1492,7 @@ const SearchPage = () => {
                         )}
 
                         <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '8px', borderTop: '1px solid var(--border-subtle-gray)' }}>
-                          <button
-                            onClick={() => handleConnectUser(p._id)}
-                            className={p.isConnected ? 'btn-secondary' : 'btn-primary'}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              padding: '6px 16px',
-                              fontSize: '0.8rem',
-                              fontWeight: '700',
-                              borderRadius: '10px'
-                            }}
-                          >
-                            {p.isConnected ? (
-                              <>
-                                <UserCheck size={14} />
-                                <span>Connected</span>
-                              </>
-                            ) : (
-                              <>
-                                <UserPlus size={14} />
-                                <span>Connect</span>
-                              </>
-                            )}
-                          </button>
+                          {renderConnectionButton(p)}
                         </div>
                       </div>
                     ))}

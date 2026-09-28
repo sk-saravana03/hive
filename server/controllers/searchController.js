@@ -7,6 +7,7 @@ const Post = require('../models/Post');
 const DiscussionQuestion = require('../models/DiscussionQuestion');
 const AlumniOpportunity = require('../models/AlumniOpportunity');
 const Event = require('../models/Event');
+const Connection = require('../models/Connection');
 const mongoose = require('mongoose');
 
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -184,11 +185,45 @@ const unifiedSearch = async (req, res) => {
 
       const foundUsers = await User.find(userQuery).sort({ createdAt: -1 }).limit(100);
 
+      const userIds = foundUsers.map((u) => u._id);
+      const connMap = new Map();
+      if (currentUserId && userIds.length > 0) {
+        const conns = await Connection.find({
+          $or: [
+            { requester: currentUserId, recipient: { $in: userIds } },
+            { recipient: currentUserId, requester: { $in: userIds } }
+          ]
+        });
+        conns.forEach((c) => {
+          const otherId = c.requester.toString() === currentUserId.toString()
+            ? c.recipient.toString()
+            : c.requester.toString();
+          connMap.set(otherId, c);
+        });
+      }
+
       peopleResults = foundUsers.map((u) => {
         const isSelf = currentUserId && u._id.toString() === currentUserId.toString();
+        const conn = connMap.get(u._id.toString());
+        let connectionStatus = 'not_connected';
+        let connectionId = null;
+
+        if (conn) {
+          connectionId = conn._id;
+          if (conn.status === 'accepted') {
+            connectionStatus = 'connected';
+          } else if (conn.status === 'pending') {
+            connectionStatus = conn.requester.toString() === currentUserId.toString()
+              ? 'pending_sent'
+              : 'pending_received';
+          } else if (conn.status === 'rejected') {
+            connectionStatus = 'rejected';
+          }
+        }
+
+        const isConnection = connectionStatus === 'connected';
         const isFollowing = user && u.followers ? u.followers.some((f) => f.toString() === currentUserId.toString()) : false;
         const isFollower = user && u.following ? u.following.some((f) => f.toString() === currentUserId.toString()) : false;
-        const isConnection = isFollowing || isFollower;
 
         const privacy = u.privacySettings?.profileVisibility || u.profileVisibility || 'college_only';
         const isRestricted = privacy === 'connections_only' && !isSelf && !isConnection;
@@ -211,6 +246,9 @@ const unifiedSearch = async (req, res) => {
           followersCount: (u.followers || []).length,
           followingCount: (u.following || []).length,
           isFollowing,
+          isFollower,
+          connectionStatus,
+          connectionId,
           isConnected: isConnection,
           isSelf,
           isRestricted,
@@ -812,8 +850,42 @@ const getDiscoverySuggestions = async (req, res) => {
       .limit(6)
       .select('name code type avatarUrl bannerUrl membersCount department description');
 
+    const suggestedUserIds = suggestedUsers.map(u => u._id);
+    const connMap = new Map();
+    if (currentUserId && suggestedUserIds.length > 0) {
+      const conns = await Connection.find({
+        $or: [
+          { requester: currentUserId, recipient: { $in: suggestedUserIds } },
+          { recipient: currentUserId, requester: { $in: suggestedUserIds } }
+        ]
+      });
+      conns.forEach(c => {
+        const otherId = c.requester.toString() === currentUserId.toString()
+          ? c.recipient.toString()
+          : c.requester.toString();
+        connMap.set(otherId, c);
+      });
+    }
+
     const formattedSuggestedUsers = suggestedUsers.map((u) => {
       const isFollowing = currentUserId && u.followers ? u.followers.some((f) => f.toString() === currentUserId.toString()) : false;
+      const conn = connMap.get(u._id.toString());
+      let connectionStatus = 'not_connected';
+      let connectionId = null;
+
+      if (conn) {
+        connectionId = conn._id;
+        if (conn.status === 'accepted') {
+          connectionStatus = 'connected';
+        } else if (conn.status === 'pending') {
+          connectionStatus = conn.requester.toString() === currentUserId.toString()
+            ? 'pending_sent'
+            : 'pending_received';
+        } else if (conn.status === 'rejected') {
+          connectionStatus = 'rejected';
+        }
+      }
+
       return {
         _id: u._id,
         fullName: u.fullName,
@@ -822,7 +894,10 @@ const getDiscoverySuggestions = async (req, res) => {
         department: u.department,
         avatarUrl: u.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u._id}`,
         titleOrDesignation: u.titleOrDesignation || '',
-        isConnected: isFollowing
+        connectionStatus,
+        connectionId,
+        isConnected: connectionStatus === 'connected',
+        isFollowing
       };
     });
 

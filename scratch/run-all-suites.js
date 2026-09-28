@@ -30,11 +30,12 @@ const suites = [
   { id: 26, name: 'Automatic Role Assignment by Email', file: 'scratch/test-email-role-detection.js' },
   { id: 27, name: 'Event Lifecycle, Reminders & Video Player', file: 'scratch/test-event-lifecycle-video.js' },
   { id: 28, name: 'Profile Messaging, Connection, Follow & Privacy', file: 'scratch/test-profile-messaging-connections.js' },
-  { id: 29, name: 'Connection Notification & Accept/Reject', file: 'scratch/test-connection-notification-flow.js' }
+  { id: 29, name: 'Connection Notification & Accept/Reject', file: 'scratch/test-connection-notification-flow.js' },
+  { id: 30, name: 'Search Connect, Disconnect Sync & Circle', file: 'scratch/test-search-circle-network-management.js' }
 ];
 
 console.log('========================================================================');
-console.log('         HIVE REGRESSION HARNESS: RUNNING ALL 29 TEST SUITES            ');
+console.log('         HIVE REGRESSION HARNESS: RUNNING ALL 30 TEST SUITES            ');
 console.log('========================================================================\n');
 
 let passedCount = 0;

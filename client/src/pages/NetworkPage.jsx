@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Users,
@@ -11,65 +11,155 @@ import {
   Clock,
   Sparkles,
   MessageSquare,
-  ShieldAlert,
   Building,
-  GraduationCap
+  GraduationCap,
+  ExternalLink,
+  ShieldCheck,
+  UserMinus
 } from 'lucide-react';
 import API from '../services/api';
+import { useNotifications } from '../context/NotificationContext';
+import { useAuth } from '../context/AuthContext';
 
 export default function NetworkPage() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('connections'); // 'connections' | 'incoming' | 'sent' | 'suggestions'
+  const { user: currentUser } = useAuth();
+  const { socket } = useNotifications();
 
+  // Active Tab: 'connections' | 'followers' | 'following' | 'requests' | 'suggestions'
+  const [activeTab, setActiveTab] = useState('connections');
+
+  // Network Lists
   const [connections, setConnections] = useState([]);
+  const [followers, setFollowers] = useState([]);
+  const [following, setFollowing] = useState([]);
   const [incomingRequests, setIncomingRequests] = useState([]);
-  const [sentRequests, setSentRequests] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
+
+  // Counts
+  const [counts, setCounts] = useState({
+    connections: 0,
+    followers: 0,
+    following: 0,
+    requests: 0
+  });
 
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState({});
   const [search, setSearch] = useState('');
 
-  useEffect(() => {
-    fetchNetworkData();
-  }, [activeTab]);
+  // Fetch Authoritative Circle Counts
+  const fetchCounts = useCallback(async () => {
+    try {
+      const res = await API.get('/connections/circle/counts');
+      if (res.data?.success) {
+        setCounts(res.data.counts || { connections: 0, followers: 0, following: 0, requests: 0 });
+      }
+    } catch (err) {
+      console.warn('Error fetching circle counts:', err.message);
+    }
+  }, []);
 
-  const fetchNetworkData = async () => {
+  // Fetch Tab Specific Data
+  const fetchNetworkData = useCallback(async () => {
     setLoading(true);
     try {
       if (activeTab === 'connections') {
         const res = await API.get('/connections/my', { params: { search: search || undefined } });
-        if (res.data.success) setConnections(res.data.connections || []);
-      } else if (activeTab === 'incoming') {
+        if (res.data?.success) setConnections(res.data.connections || []);
+      } else if (activeTab === 'followers') {
+        const res = await API.get('/connections/followers');
+        if (res.data?.success) setFollowers(res.data.followers || []);
+      } else if (activeTab === 'following') {
+        const res = await API.get('/connections/following');
+        if (res.data?.success) setFollowing(res.data.following || []);
+      } else if (activeTab === 'requests') {
         const res = await API.get('/connections/requests/incoming');
-        if (res.data.success) setIncomingRequests(res.data.requests || []);
-      } else if (activeTab === 'sent') {
-        const res = await API.get('/connections/requests/outgoing');
-        if (res.data.success) setSentRequests(res.data.requests || []);
+        if (res.data?.success) setIncomingRequests(res.data.requests || []);
       } else if (activeTab === 'suggestions') {
         const res = await API.get('/connections/suggestions');
-        if (res.data.success) setSuggestions(res.data.suggestions || []);
+        if (res.data?.success) setSuggestions(res.data.suggestions || []);
       }
     } catch (err) {
       console.error('Error fetching network data:', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeTab, search]);
+
+  useEffect(() => {
+    fetchCounts();
+  }, [fetchCounts]);
+
+  useEffect(() => {
+    fetchNetworkData();
+  }, [fetchNetworkData]);
+
+  // Real-time Socket.IO Listeners
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleConnectionRequest = () => {
+      fetchCounts();
+      if (activeTab === 'requests') fetchNetworkData();
+    };
+
+    const handleConnectionAccepted = () => {
+      fetchCounts();
+      if (activeTab === 'connections' || activeTab === 'requests') fetchNetworkData();
+    };
+
+    const handleConnectionRejected = () => {
+      fetchCounts();
+      if (activeTab === 'requests') fetchNetworkData();
+    };
+
+    const handleConnectionRemoved = () => {
+      fetchCounts();
+      if (activeTab === 'connections' || activeTab === 'followers' || activeTab === 'following') {
+        fetchNetworkData();
+      }
+    };
+
+    const handleFollowUpdated = () => {
+      fetchCounts();
+      if (activeTab === 'followers' || activeTab === 'following') {
+        fetchNetworkData();
+      }
+    };
+
+    socket.on('connection:request', handleConnectionRequest);
+    socket.on('connection:accepted', handleConnectionAccepted);
+    socket.on('connection:rejected', handleConnectionRejected);
+    socket.on('connection:removed', handleConnectionRemoved);
+    socket.on('connection:update', handleConnectionRemoved);
+    socket.on('user:follow-updated', handleFollowUpdated);
+
+    return () => {
+      socket.off('connection:request', handleConnectionRequest);
+      socket.off('connection:accepted', handleConnectionAccepted);
+      socket.off('connection:rejected', handleConnectionRejected);
+      socket.off('connection:removed', handleConnectionRemoved);
+      socket.off('connection:update', handleConnectionRemoved);
+      socket.off('user:follow-updated', handleFollowUpdated);
+    };
+  }, [socket, activeTab, fetchCounts, fetchNetworkData]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     fetchNetworkData();
   };
 
+  // Action: Send Connection Request (e.g. from Followers tab or Suggestions tab)
   const handleSendRequest = async (targetUserId) => {
     setActionLoading(prev => ({ ...prev, [targetUserId]: true }));
     try {
       const res = await API.post(`/connections/request/${targetUserId}`);
-      if (res.data.success) {
+      if (res.data?.success) {
+        // Update local status in followers list
+        setFollowers(prev => prev.map(u => u._id === targetUserId ? { ...u, connectionStatus: 'pending_sent' } : u));
         setSuggestions(prev => prev.filter(u => u._id !== targetUserId));
-        // Refresh outgoing sent requests tab
-        if (activeTab === 'sent') fetchNetworkData();
+        fetchCounts();
       }
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to send connection request.');
@@ -78,12 +168,19 @@ export default function NetworkPage() {
     }
   };
 
+  // Action: Accept Connection Request
   const handleAcceptRequest = async (requestId) => {
     setActionLoading(prev => ({ ...prev, [requestId]: true }));
     try {
       const res = await API.post(`/connections/accept/${requestId}`);
-      if (res.data.success) {
+      if (res.data?.success) {
         setIncomingRequests(prev => prev.filter(r => r._id !== requestId));
+        setCounts(prev => ({
+          ...prev,
+          requests: Math.max(0, prev.requests - 1),
+          connections: prev.connections + 1
+        }));
+        fetchCounts();
       }
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to accept request.');
@@ -92,12 +189,18 @@ export default function NetworkPage() {
     }
   };
 
+  // Action: Reject Connection Request
   const handleRejectRequest = async (requestId) => {
     setActionLoading(prev => ({ ...prev, [requestId]: true }));
     try {
       const res = await API.post(`/connections/reject/${requestId}`);
-      if (res.data.success) {
+      if (res.data?.success) {
         setIncomingRequests(prev => prev.filter(r => r._id !== requestId));
+        setCounts(prev => ({
+          ...prev,
+          requests: Math.max(0, prev.requests - 1)
+        }));
+        fetchCounts();
       }
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to reject request.');
@@ -106,27 +209,19 @@ export default function NetworkPage() {
     }
   };
 
-  const handleCancelSentRequest = async (requestId) => {
-    setActionLoading(prev => ({ ...prev, [requestId]: true }));
-    try {
-      const res = await API.post(`/connections/cancel/${requestId}`);
-      if (res.data.success) {
-        setSentRequests(prev => prev.filter(r => r._id !== requestId));
-      }
-    } catch (err) {
-      alert(err.response?.data?.message || 'Failed to cancel request.');
-    } finally {
-      setActionLoading(prev => ({ ...prev, [requestId]: false }));
-    }
-  };
-
+  // Action: Disconnect / Remove Connection
   const handleRemoveConnection = async (targetUserId) => {
-    if (!window.confirm('Are you sure you want to remove this connection?')) return;
+    if (!window.confirm('Are you sure you want to disconnect from this member?')) return;
     setActionLoading(prev => ({ ...prev, [targetUserId]: true }));
     try {
       const res = await API.delete(`/connections/${targetUserId}`);
-      if (res.data.success) {
+      if (res.data?.success) {
         setConnections(prev => prev.filter(u => u._id !== targetUserId));
+        setCounts(prev => ({
+          ...prev,
+          connections: Math.max(0, prev.connections - 1)
+        }));
+        fetchCounts();
       }
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to remove connection.');
@@ -135,62 +230,120 @@ export default function NetworkPage() {
     }
   };
 
+  // Action: Toggle Follow / Unfollow
+  const handleToggleFollow = async (targetUserId) => {
+    setActionLoading(prev => ({ ...prev, [`follow_${targetUserId}`]: true }));
+    try {
+      const res = await API.post(`/users/${targetUserId}/follow`);
+      if (res.data?.success) {
+        const isNowFollowing = res.data.isFollowing;
+
+        // If on following tab and unfollowed, remove item from list
+        if (activeTab === 'following' && !isNowFollowing) {
+          setFollowing(prev => prev.filter(u => u._id !== targetUserId));
+        }
+
+        // If on followers tab, toggle isFollowing state
+        setFollowers(prev => prev.map(u => u._id === targetUserId ? { ...u, isFollowing: isNowFollowing } : u));
+
+        fetchCounts();
+      }
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to update follow status.');
+    } finally {
+      setActionLoading(prev => ({ ...prev, [`follow_${targetUserId}`]: false }));
+    }
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <div style={{ width: '100%', maxWidth: '1100px', margin: '0 auto', paddingBottom: '60px' }} className="space-y-6">
       {/* Network Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-purple-950 border border-slate-800 rounded-2xl p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight flex items-center gap-3">
-            <Users className="w-8 h-8 text-blue-400" /> My Professional Network
-          </h1>
-          <p className="mt-2 text-slate-300 max-w-2xl text-sm sm:text-base">
-            Connect with students, faculty, department peers, and alumni across PSG CAS.
-          </p>
+      <div className="hive-card" style={{ padding: '24px 28px', borderRadius: '20px', background: 'var(--bg-surface)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+            <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: 'var(--accent-light-blue)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Users size={24} color="var(--accent-primary)" />
+            </div>
+            <div>
+              <h1 className="heading-font" style={{ fontSize: '1.4rem', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
+                Circle — Network Management
+              </h1>
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', margin: 0 }}>
+                Manage your campus connections, followers, following list, and incoming requests.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Tabs & Search Toolbar */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-md space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-          <div className="flex flex-wrap gap-2">
+      {/* Tabs Toolbar */}
+      <div className="hive-card" style={{ padding: '12px 18px', borderRadius: '16px', background: 'var(--bg-surface)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
             {[
-              { id: 'connections', label: 'My Connections', count: connections.length },
-              { id: 'incoming', label: 'Incoming Requests', count: incomingRequests.length, badge: true },
-              { id: 'sent', label: 'Sent Requests', count: sentRequests.length },
-              { id: 'suggestions', label: 'Discover People', icon: Sparkles }
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${
-                  activeTab === tab.id
-                    ? 'bg-blue-600 text-white shadow-md'
-                    : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white'
-                }`}
-              >
-                {tab.icon && <tab.icon className="w-4 h-4 text-yellow-400" />}
-                {tab.label}
-                {tab.count !== undefined && tab.count > 0 && (
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                    tab.badge ? 'bg-red-500 text-white' : 'bg-slate-700 text-slate-200'
-                  }`}>
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            ))}
+              { id: 'connections', label: `Connections (${counts.connections})`, icon: Users },
+              { id: 'followers', label: `Followers (${counts.followers})`, icon: UserCheck },
+              { id: 'following', label: `Following (${counts.following})`, icon: UserPlus },
+              { id: 'requests', label: `Requests (${counts.requests})`, icon: Clock, badge: counts.requests > 0 },
+              { id: 'suggestions', label: 'Discover', icon: Sparkles }
+            ].map((tab) => {
+              const isActive = activeTab === tab.id;
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={isActive ? 'btn-primary' : 'btn-secondary'}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    padding: '8px 16px',
+                    borderRadius: '12px',
+                    fontSize: '0.82rem',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  <Icon size={15} />
+                  <span>{tab.label}</span>
+                  {tab.badge && (
+                    <span style={{
+                      background: '#ef4444',
+                      color: '#ffffff',
+                      borderRadius: '10px',
+                      padding: '1px 6px',
+                      fontSize: '0.7rem',
+                      fontWeight: '800'
+                    }}>
+                      {counts.requests}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {activeTab === 'connections' && (
-            <form onSubmit={handleSearchSubmit} className="relative w-full sm:w-64">
+            <form onSubmit={handleSearchSubmit} style={{ position: 'relative', width: '240px' }}>
+              <Search size={14} color="var(--text-muted)" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
               <input
                 type="text"
                 placeholder="Search connections..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                style={{
+                  width: '100%',
+                  padding: '7px 12px 7px 32px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-subtle-gray)',
+                  background: 'var(--bg-surface-secondary)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.78rem',
+                  outline: 'none'
+                }}
               />
-              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2" />
             </form>
           )}
         </div>
@@ -198,211 +351,367 @@ export default function NetworkPage() {
 
       {/* Main Content Area */}
       {loading ? (
-        <div className="text-center py-16">
-          <div className="animate-spin w-10 h-10 border-4 border-blue-500 border-t-transparent rounded-full mx-auto"></div>
-          <p className="mt-4 text-slate-400 text-sm">Loading network updates...</p>
+        <div className="hive-card" style={{ padding: '60px 24px', textAlign: 'center', borderRadius: '16px', background: 'var(--bg-surface)' }}>
+          <div style={{ display: 'inline-block', width: '28px', height: '28px', border: '3px solid var(--border-subtle-gray)', borderTopColor: 'var(--accent-primary)', borderRadius: '50%', animation: 'spin 1s linear infinite', marginBottom: '12px' }} />
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', margin: 0 }}>Loading Circle members...</p>
         </div>
       ) : activeTab === 'connections' ? (
+        /* TAB 1: CONNECTIONS */
         connections.length === 0 ? (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center">
-            <Users className="w-16 h-16 text-slate-700 mx-auto mb-3" />
-            <h3 className="text-lg font-semibold text-slate-200">No connections yet</h3>
-            <p className="text-slate-400 text-sm mt-1">Start connecting with campus peers, alumni, and faculty.</p>
-            <button
-              onClick={() => setActiveTab('suggestions')}
-              className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl shadow transition"
-            >
+          <div className="hive-card" style={{ padding: '48px 24px', textAlign: 'center', borderRadius: '16px', background: 'var(--bg-surface)' }}>
+            <Users size={36} color="var(--text-muted)" style={{ marginBottom: '12px' }} />
+            <h3 className="heading-font" style={{ fontSize: '1.1rem', fontWeight: '800', color: 'var(--text-primary)', marginBottom: '6px' }}>
+              No connections found
+            </h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', maxWidth: '400px', margin: '0 auto 18px' }}>
+              {search ? 'No connections match your search query.' : 'Connect with students, alumni, and faculty to build your campus network.'}
+            </p>
+            <button onClick={() => setActiveTab('suggestions')} className="btn-primary" style={{ padding: '8px 18px', borderRadius: '10px', fontSize: '0.82rem', fontWeight: '700' }}>
               Discover People
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '14px' }}>
             {connections.map((u) => (
-              <div key={u._id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between hover:border-slate-700 transition shadow">
-                <div className="flex items-start gap-3">
+              <div key={u._id} className="hive-card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-surface)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '14px' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
                   <img
                     src={u.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u._id}`}
                     alt={u.fullName}
-                    className="w-12 h-12 rounded-full border border-slate-700 object-cover cursor-pointer"
+                    style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', cursor: 'pointer' }}
                     onClick={() => navigate(`/profile/${u._id}`)}
                   />
-                  <div className="flex-1 min-w-0">
+                  <div style={{ flex: 1, minWidth: 0 }}>
                     <h4
                       onClick={() => navigate(`/profile/${u._id}`)}
-                      className="text-sm font-bold text-white truncate cursor-pointer hover:text-blue-400 transition"
+                      style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--text-primary)', margin: 0, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                     >
                       {u.fullName}
                     </h4>
-                    <p className="text-xs text-slate-400 capitalize">{u.role} • {u.department || 'Academic Member'}</p>
-                    <p className="text-[11px] text-slate-500 truncate mt-0.5">{u.titleOrDesignation || u.bio || 'Campus Network Member'}</p>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--accent-primary)', fontWeight: '600', display: 'block' }}>
+                      {u.titleOrDesignation || u.role}
+                    </span>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'block' }}>
+                      {u.department || 'PSGCAS'}
+                    </span>
                   </div>
                 </div>
 
-                <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                {/* Quick actions: View Profile, Message, Disconnect */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle-gray)' }}>
                   <button
-                    onClick={() => navigate(`/messages`)}
-                    className="flex-1 py-1.5 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/30 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5"
+                    onClick={() => navigate(`/profile/${u._id}`)}
+                    className="btn-secondary"
+                    style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', padding: '6px 10px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px' }}
                   >
-                    <MessageSquare className="w-3.5 h-3.5" /> Message
+                    <ExternalLink size={13} /> View
+                  </button>
+                  <button
+                    onClick={() => navigate(`/messages?dm=${u._id}`)}
+                    className="btn-primary"
+                    style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', padding: '6px 10px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px' }}
+                  >
+                    <MessageSquare size={13} /> Message
                   </button>
                   <button
                     onClick={() => handleRemoveConnection(u._id)}
                     disabled={actionLoading[u._id]}
-                    className="px-3 py-1.5 bg-slate-800 hover:bg-red-600/20 text-slate-400 hover:text-red-400 border border-slate-700 rounded-lg text-xs font-medium transition"
+                    className="btn-secondary"
+                    style={{ padding: '6px 10px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px', color: '#ef4444' }}
+                    title="Disconnect connection"
                   >
-                    Remove
+                    <UserX size={14} />
                   </button>
                 </div>
               </div>
             ))}
           </div>
         )
-      ) : activeTab === 'incoming' ? (
-        incomingRequests.length === 0 ? (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center">
-            <UserCheck className="w-16 h-16 text-slate-700 mx-auto mb-3" />
-            <h3 className="text-lg font-semibold text-slate-200">No incoming requests</h3>
-            <p className="text-slate-400 text-sm mt-1">You're all caught up on connection invitations.</p>
+      ) : activeTab === 'followers' ? (
+        /* TAB 2: FOLLOWERS */
+        followers.length === 0 ? (
+          <div className="hive-card" style={{ padding: '48px 24px', textAlign: 'center', borderRadius: '16px', background: 'var(--bg-surface)' }}>
+            <UserCheck size={36} color="var(--text-muted)" style={{ marginBottom: '12px' }} />
+            <h3 className="heading-font" style={{ fontSize: '1.1rem', fontWeight: '800', color: 'var(--text-primary)', marginBottom: '6px' }}>
+              No followers yet
+            </h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', maxWidth: '400px', margin: '0 auto' }}>
+              When campus peers and students start following you, they will appear here.
+            </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '14px' }}>
+            {followers.map((u) => (
+              <div key={u._id} className="hive-card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-surface)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '14px' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <img
+                    src={u.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u._id}`}
+                    alt={u.fullName}
+                    style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', cursor: 'pointer' }}
+                    onClick={() => navigate(`/profile/${u._id}`)}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <h4
+                      onClick={() => navigate(`/profile/${u._id}`)}
+                      style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--text-primary)', margin: 0, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                    >
+                      {u.fullName}
+                    </h4>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--accent-primary)', fontWeight: '600', display: 'block' }}>
+                      {u.titleOrDesignation || u.role}
+                    </span>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'block' }}>
+                      {u.department || 'PSGCAS'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Quick actions: View Profile, Follow back / Following, Connect */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle-gray)', flexWrap: 'wrap' }}>
+                  <button
+                    onClick={() => navigate(`/profile/${u._id}`)}
+                    className="btn-secondary"
+                    style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', padding: '6px 10px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px' }}
+                  >
+                    <ExternalLink size={13} /> View
+                  </button>
+
+                  {/* Follow back button */}
+                  <button
+                    onClick={() => handleToggleFollow(u._id)}
+                    disabled={actionLoading[`follow_${u._id}`]}
+                    className={u.isFollowing ? 'btn-secondary' : 'btn-primary'}
+                    style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', padding: '6px 10px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px' }}
+                  >
+                    {u.isFollowing ? (
+                      <>
+                        <UserCheck size={13} /> Following
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus size={13} /> Follow Back
+                      </>
+                    )}
+                  </button>
+
+                  {/* Connect button */}
+                  {u.connectionStatus === 'connected' ? (
+                    <span style={{ fontSize: '0.74rem', color: 'var(--accent-primary)', fontWeight: '700', padding: '0 4px' }}>
+                      🤝 Connected
+                    </span>
+                  ) : u.connectionStatus === 'pending_sent' ? (
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: '600', padding: '0 4px' }}>
+                      ⏳ Request Sent
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => handleSendRequest(u._id)}
+                      disabled={actionLoading[u._id]}
+                      className="btn-primary"
+                      style={{ padding: '6px 12px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px' }}
+                      title="Send Connection Request"
+                    >
+                      Connect
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : activeTab === 'following' ? (
+        /* TAB 3: FOLLOWING */
+        following.length === 0 ? (
+          <div className="hive-card" style={{ padding: '48px 24px', textAlign: 'center', borderRadius: '16px', background: 'var(--bg-surface)' }}>
+            <UserPlus size={36} color="var(--text-muted)" style={{ marginBottom: '12px' }} />
+            <h3 className="heading-font" style={{ fontSize: '1.1rem', fontWeight: '800', color: 'var(--text-primary)', marginBottom: '6px' }}>
+              Not following anyone yet
+            </h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', maxWidth: '400px', margin: '0 auto 18px' }}>
+              Follow students, faculty, and alumni to see their updates in your campus feed.
+            </p>
+            <button onClick={() => setActiveTab('suggestions')} className="btn-primary" style={{ padding: '8px 18px', borderRadius: '10px', fontSize: '0.82rem', fontWeight: '700' }}>
+              Discover People
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '14px' }}>
+            {following.map((u) => (
+              <div key={u._id} className="hive-card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-surface)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '14px' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <img
+                    src={u.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u._id}`}
+                    alt={u.fullName}
+                    style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', cursor: 'pointer' }}
+                    onClick={() => navigate(`/profile/${u._id}`)}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <h4
+                      onClick={() => navigate(`/profile/${u._id}`)}
+                      style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--text-primary)', margin: 0, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                    >
+                      {u.fullName}
+                    </h4>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--accent-primary)', fontWeight: '600', display: 'block' }}>
+                      {u.titleOrDesignation || u.role}
+                    </span>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'block' }}>
+                      {u.department || 'PSGCAS'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Quick actions: View Profile, Unfollow */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle-gray)' }}>
+                  <button
+                    onClick={() => navigate(`/profile/${u._id}`)}
+                    className="btn-secondary"
+                    style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', padding: '6px 10px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px' }}
+                  >
+                    <ExternalLink size={13} /> View Profile
+                  </button>
+                  <button
+                    onClick={() => handleToggleFollow(u._id)}
+                    disabled={actionLoading[`follow_${u._id}`]}
+                    className="btn-secondary"
+                    style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '6px 12px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px', color: '#ef4444' }}
+                    title="Unfollow"
+                  >
+                    <UserMinus size={13} /> Unfollow
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : activeTab === 'requests' ? (
+        /* TAB 4: CONNECTION REQUESTS */
+        incomingRequests.length === 0 ? (
+          <div className="hive-card" style={{ padding: '48px 24px', textAlign: 'center', borderRadius: '16px', background: 'var(--bg-surface)' }}>
+            <UserCheck size={36} color="var(--text-muted)" style={{ marginBottom: '12px' }} />
+            <h3 className="heading-font" style={{ fontSize: '1.1rem', fontWeight: '800', color: 'var(--text-primary)', marginBottom: '6px' }}>
+              No incoming connection requests
+            </h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', maxWidth: '400px', margin: '0 auto' }}>
+              You are all caught up! When other members invite you to connect, their requests will appear here.
+            </p>
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '14px' }}>
             {incomingRequests.map((req) => {
               const u = req.requester;
+              if (!u) return null;
               return (
-                <div key={req._id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-4 shadow">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div key={req._id} className="hive-card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-surface)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
                     <img
-                      src={u?.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u?._id}`}
-                      alt={u?.fullName}
-                      className="w-12 h-12 rounded-full border border-slate-700 object-cover cursor-pointer"
-                      onClick={() => navigate(`/profile/${u?._id}`)}
+                      src={u.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u._id}`}
+                      alt={u.fullName}
+                      style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', cursor: 'pointer' }}
+                      onClick={() => navigate(`/profile/${u._id}`)}
                     />
-                    <div className="min-w-0">
+                    <div style={{ flex: 1, minWidth: 0 }}>
                       <h4
-                        onClick={() => navigate(`/profile/${u?._id}`)}
-                        className="text-sm font-bold text-white truncate cursor-pointer hover:text-blue-400 transition"
+                        onClick={() => navigate(`/profile/${u._id}`)}
+                        style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--text-primary)', margin: 0, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                       >
-                        {u?.fullName}
+                        {u.fullName}
                       </h4>
-                      <p className="text-xs text-slate-400 capitalize">{u?.role} • {u?.department}</p>
-                      <span className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
-                        <Clock className="w-3 h-3" /> {new Date(req.requestedAt).toLocaleDateString()}
+                      <span style={{ fontSize: '0.78rem', color: 'var(--accent-primary)', fontWeight: '600', display: 'block' }}>
+                        {u.titleOrDesignation || u.role}
+                      </span>
+                      <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'block' }}>
+                        {u.department || 'PSGCAS'}
+                      </span>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px', marginTop: '4px' }}>
+                        <Clock size={11} /> {new Date(req.requestedAt).toLocaleDateString()}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  {/* Actions: Accept, Reject */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle-gray)' }}>
                     <button
                       onClick={() => handleAcceptRequest(req._id)}
                       disabled={actionLoading[req._id]}
-                      className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow transition flex items-center gap-1"
+                      className="btn-primary"
+                      style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '8px 14px', fontSize: '0.8rem', fontWeight: '700', borderRadius: '10px' }}
                     >
-                      <Check className="w-4 h-4" /> Accept
+                      <Check size={14} /> <span>Accept</span>
                     </button>
                     <button
                       onClick={() => handleRejectRequest(req._id)}
                       disabled={actionLoading[req._id]}
-                      className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition flex items-center gap-1"
+                      className="btn-secondary"
+                      style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '8px 14px', fontSize: '0.8rem', fontWeight: '700', borderRadius: '10px', color: '#ef4444' }}
                     >
-                      <X className="w-4 h-4" /> Decline
+                      <X size={14} /> <span>Decline</span>
                     </button>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )
-      ) : activeTab === 'sent' ? (
-        sentRequests.length === 0 ? (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center">
-            <UserPlus className="w-16 h-16 text-slate-700 mx-auto mb-3" />
-            <h3 className="text-lg font-semibold text-slate-200">No pending sent requests</h3>
-            <p className="text-slate-400 text-sm mt-1">Connection requests you send will appear here.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {sentRequests.map((req) => {
-              const u = req.recipient;
-              return (
-                <div key={req._id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-4 shadow">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={u?.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u?._id}`}
-                      alt={u?.fullName}
-                      className="w-12 h-12 rounded-full border border-slate-700 object-cover cursor-pointer"
-                      onClick={() => navigate(`/profile/${u?._id}`)}
-                    />
-                    <div className="min-w-0">
-                      <h4
-                        onClick={() => navigate(`/profile/${u?._id}`)}
-                        className="text-sm font-bold text-white truncate cursor-pointer hover:text-blue-400 transition"
-                      >
-                        {u?.fullName}
-                      </h4>
-                      <p className="text-xs text-slate-400 capitalize">{u?.role} • {u?.department}</p>
-                      <span className="text-[10px] text-yellow-500 font-medium flex items-center gap-1 mt-0.5">
-                        <Clock className="w-3 h-3" /> Pending Acceptance
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={() => handleCancelSentRequest(req._id)}
-                    disabled={actionLoading[req._id]}
-                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition"
-                  >
-                    Cancel Request
-                  </button>
                 </div>
               );
             })}
           </div>
         )
       ) : (
-        /* Suggestions Tab */
+        /* TAB 5: SUGGESTIONS / DISCOVERY */
         suggestions.length === 0 ? (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center">
-            <Sparkles className="w-16 h-16 text-slate-700 mx-auto mb-3" />
-            <h3 className="text-lg font-semibold text-slate-200">No suggestions available</h3>
-            <p className="text-slate-400 text-sm mt-1">Check back later as new members join the campus network.</p>
+          <div className="hive-card" style={{ padding: '48px 24px', textAlign: 'center', borderRadius: '16px', background: 'var(--bg-surface)' }}>
+            <Sparkles size={36} color="var(--text-muted)" style={{ marginBottom: '12px' }} />
+            <h3 className="heading-font" style={{ fontSize: '1.1rem', fontWeight: '800', color: 'var(--text-primary)', marginBottom: '6px' }}>
+              No new recommendations
+            </h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', maxWidth: '400px', margin: '0 auto' }}>
+              Check back soon as new students and faculty join the college network.
+            </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '14px' }}>
             {suggestions.map((u) => (
-              <div key={u._id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between hover:border-slate-700 transition shadow">
-                <div>
-                  <div className="flex items-start gap-3">
-                    <img
-                      src={u.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u._id}`}
-                      alt={u.fullName}
-                      className="w-12 h-12 rounded-full border border-slate-700 object-cover cursor-pointer"
+              <div key={u._id} className="hive-card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-surface)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '14px' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <img
+                    src={u.avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${u._id}`}
+                    alt={u.fullName}
+                    style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', cursor: 'pointer' }}
+                    onClick={() => navigate(`/profile/${u._id}`)}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <h4
                       onClick={() => navigate(`/profile/${u._id}`)}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <h4
-                        onClick={() => navigate(`/profile/${u._id}`)}
-                        className="text-sm font-bold text-white truncate cursor-pointer hover:text-blue-400 transition"
-                      >
-                        {u.fullName}
-                      </h4>
-                      <p className="text-xs text-slate-400 capitalize">{u.role} • {u.department || 'PSG Member'}</p>
-                      <span className="inline-block mt-1 px-2 py-0.5 bg-blue-950 text-blue-300 border border-blue-800/60 rounded text-[10px] font-semibold truncate max-w-full">
+                      style={{ fontSize: '0.94rem', fontWeight: '800', color: 'var(--text-primary)', margin: 0, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                    >
+                      {u.fullName}
+                    </h4>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--accent-primary)', fontWeight: '600', display: 'block' }}>
+                      {u.titleOrDesignation || u.role}
+                    </span>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'block' }}>
+                      {u.department || 'PSGCAS'}
+                    </span>
+                    {u.suggestionReason && (
+                      <span style={{ display: 'inline-block', marginTop: '4px', padding: '2px 8px', borderRadius: '6px', background: 'var(--accent-light-blue)', color: 'var(--accent-primary)', fontSize: '0.7rem', fontWeight: '700' }}>
                         {u.suggestionReason}
                       </span>
-                    </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-500 truncate max-w-[50%]">
-                    {u.titleOrDesignation || 'Campus Member'}
-                  </span>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '10px', borderTop: '1px solid var(--border-subtle-gray)' }}>
+                  <button
+                    onClick={() => navigate(`/profile/${u._id}`)}
+                    className="btn-secondary"
+                    style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '6px 12px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px' }}
+                  >
+                    <ExternalLink size={13} /> Profile
+                  </button>
                   <button
                     onClick={() => handleSendRequest(u._id)}
                     disabled={actionLoading[u._id]}
-                    className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow transition flex items-center gap-1.5"
+                    className="btn-primary"
+                    style={{ display: 'flex', alignItems: 'center', gap: '5px', padding: '6px 14px', fontSize: '0.76rem', fontWeight: '700', borderRadius: '8px' }}
                   >
-                    <UserPlus className="w-3.5 h-3.5" /> Connect
+                    <UserPlus size={13} /> Connect
                   </button>
                 </div>
               </div>
@@ -413,4 +722,3 @@ export default function NetworkPage() {
     </div>
   );
 }
-

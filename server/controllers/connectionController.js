@@ -419,13 +419,14 @@ const cancelConnectionRequest = async (req, res) => {
 
 // @desc    Remove Connection
 // @route   DELETE /api/connections/:targetUserId
+// @route   POST /api/connections/disconnect/:targetUserId
 const removeConnection = async (req, res) => {
   try {
     if (!isDbConnected()) {
       return res.status(503).json({ success: false, message: 'Database connecting...' });
     }
 
-    const targetIdOrConnectionId = req.params.targetUserId;
+    const targetIdOrConnectionId = req.params.targetUserId || req.body?.targetUserId || req.body?.connectionId;
     const currentUserId = req.user._id;
 
     let connection = null;
@@ -457,19 +458,79 @@ const removeConnection = async (req, res) => {
     connection.status = 'removed';
     await connection.save();
 
-    // Recalculate counts
+    // Recalculate connection counts
     const countA = await syncUserConnectionCount(currentUserId);
-    await syncUserConnectionCount(peerUserId);
+    const countB = await syncUserConnectionCount(peerUserId);
 
-    // Remove from legacy followers/following arrays
-    await User.findByIdAndUpdate(currentUserId, { $pull: { followers: peerUserId, following: peerUserId } });
-    await User.findByIdAndUpdate(peerUserId, { $pull: { followers: currentUserId, following: currentUserId } });
+    // Independent manual follow check:
+    // If User A was manually following User B before the connection, keep User A following User B.
+    // If User B was manually following User A before the connection, keep User B following User A.
+    // Connection-created follows are removed.
+    const userA = await User.findById(currentUserId);
+    const userB = await User.findById(peerUserId);
+
+    if (userA && userB) {
+      const aFollowedBManually = (userA.manualFollowing || []).some(id => id.toString() === peerUserId.toString());
+      const bFollowedAManually = (userB.manualFollowing || []).some(id => id.toString() === currentUserId.toString());
+
+      // If A did NOT manually follow B, remove B from A's following and A from B's followers
+      if (!aFollowedBManually) {
+        userA.following = (userA.following || []).filter(id => id.toString() !== peerUserId.toString());
+        userB.followers = (userB.followers || []).filter(id => id.toString() !== currentUserId.toString());
+      }
+
+      // If B did NOT manually follow A, remove A from B's following and B from A's followers
+      if (!bFollowedAManually) {
+        userB.following = (userB.following || []).filter(id => id.toString() !== currentUserId.toString());
+        userA.followers = (userA.followers || []).filter(id => id.toString() !== peerUserId.toString());
+      }
+
+      await userA.save();
+      await userB.save();
+    }
 
     // Real-time socket events
     try {
-      emitToUser(peerUserId, 'connection:removed', { by: currentUserId });
-      emitToUser(peerUserId, 'connection:update', { connectionStatus: 'not_connected', targetUserId: currentUserId });
-      emitToUser(currentUserId, 'connection:update', { connectionStatus: 'not_connected', targetUserId: peerUserId });
+      const followersA = userA ? (userA.followers || []).length : 0;
+      const followingA = userA ? (userA.following || []).length : 0;
+      const followersB = userB ? (userB.followers || []).length : 0;
+      const followingB = userB ? (userB.following || []).length : 0;
+
+      emitToUser(peerUserId, 'connection:removed', {
+        by: currentUserId,
+        targetUserId: currentUserId,
+        peerUserId: currentUserId,
+        connectionStatus: 'not_connected',
+        followersCount: followersB,
+        followingCount: followingB,
+        connectionsCount: countB
+      });
+      emitToUser(peerUserId, 'connection:update', {
+        connectionStatus: 'not_connected',
+        targetUserId: currentUserId,
+        peerUserId: currentUserId,
+        followersCount: followersB,
+        followingCount: followingB,
+        connectionsCount: countB
+      });
+      emitToUser(currentUserId, 'connection:update', {
+        connectionStatus: 'not_connected',
+        targetUserId: peerUserId,
+        peerUserId: peerUserId,
+        followersCount: followersA,
+        followingCount: followingA,
+        connectionsCount: countA
+      });
+      emitToUser(peerUserId, 'user:follow-updated', {
+        followerId: currentUserId,
+        followersCount: followersB,
+        followingCount: followingB
+      });
+      emitToUser(currentUserId, 'user:follow-updated', {
+        targetUserId: peerUserId,
+        followersCount: followersA,
+        followingCount: followingA
+      });
     } catch (sockErr) {
       console.warn('Connection remove socket emit error:', sockErr.message);
     }
@@ -719,6 +780,249 @@ const getNetworkSuggestions = async (req, res) => {
   }
 };
 
+// @desc    Get Circle / Network Counts
+// @route   GET /api/connections/circle/counts
+// @route   GET /api/connections/counts
+const getCircleCounts = async (req, res) => {
+  try {
+    if (!isDbConnected()) {
+      return res.status(503).json({ success: false, message: 'Database connecting...' });
+    }
+
+    const currentUserId = req.user._id;
+    const user = await User.findById(currentUserId).select('followers following');
+
+    const connectionsCount = await Connection.countDocuments({
+      $or: [{ requester: currentUserId }, { recipient: currentUserId }],
+      status: 'accepted'
+    });
+
+    const requestsCount = await Connection.countDocuments({
+      recipient: currentUserId,
+      status: 'pending'
+    });
+
+    const followersCount = (user?.followers || []).length;
+    const followingCount = (user?.following || []).length;
+
+    return res.status(200).json({
+      success: true,
+      counts: {
+        connections: connectionsCount,
+        followers: followersCount,
+        following: followingCount,
+        requests: requestsCount
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching circle counts:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get Circle Followers List
+// @route   GET /api/connections/followers
+const getFollowers = async (req, res) => {
+  try {
+    if (!isDbConnected()) {
+      return res.status(503).json({ success: false, message: 'Database connecting...' });
+    }
+
+    const currentUserId = req.user._id;
+    const user = await User.findById(currentUserId).populate({
+      path: 'followers',
+      select: 'fullName handle email avatarUrl role department rollNo titleOrDesignation bio'
+    });
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const followers = user.followers || [];
+    const followerIds = followers.map(f => f._id);
+
+    // Fetch active connections and pending requests
+    const conns = await Connection.find({
+      $or: [
+        { requester: currentUserId, recipient: { $in: followerIds } },
+        { recipient: currentUserId, requester: { $in: followerIds } }
+      ]
+    });
+
+    const connMap = new Map();
+    conns.forEach(c => {
+      const otherId = c.requester.toString() === currentUserId.toString()
+        ? c.recipient.toString()
+        : c.requester.toString();
+      connMap.set(otherId, c);
+    });
+
+    const followingSet = new Set((user.following || []).map(id => id.toString()));
+
+    const list = followers.map(f => {
+      const fObj = f.toObject ? f.toObject() : f;
+      const c = connMap.get(f._id.toString());
+      let connectionStatus = 'not_connected';
+      let connectionId = null;
+
+      if (c) {
+        connectionId = c._id;
+        if (c.status === 'accepted') connectionStatus = 'connected';
+        else if (c.status === 'pending') {
+          connectionStatus = c.requester.toString() === currentUserId.toString()
+            ? 'pending_sent'
+            : 'pending_received';
+        } else if (c.status === 'rejected') {
+          connectionStatus = 'rejected';
+        }
+      }
+
+      return {
+        ...fObj,
+        isFollowing: followingSet.has(f._id.toString()),
+        connectionStatus,
+        connectionId,
+        isConnected: connectionStatus === 'connected'
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: list.length,
+      followers: list
+    });
+  } catch (error) {
+    console.error('Error fetching followers:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get Circle Following List
+// @route   GET /api/connections/following
+const getFollowing = async (req, res) => {
+  try {
+    if (!isDbConnected()) {
+      return res.status(503).json({ success: false, message: 'Database connecting...' });
+    }
+
+    const currentUserId = req.user._id;
+    const user = await User.findById(currentUserId).populate({
+      path: 'following',
+      select: 'fullName handle email avatarUrl role department rollNo titleOrDesignation bio'
+    });
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const following = user.following || [];
+    const followingIds = following.map(f => f._id);
+
+    const conns = await Connection.find({
+      $or: [
+        { requester: currentUserId, recipient: { $in: followingIds } },
+        { recipient: currentUserId, requester: { $in: followingIds } }
+      ]
+    });
+
+    const connMap = new Map();
+    conns.forEach(c => {
+      const otherId = c.requester.toString() === currentUserId.toString()
+        ? c.recipient.toString()
+        : c.requester.toString();
+      connMap.set(otherId, c);
+    });
+
+    const list = following.map(f => {
+      const fObj = f.toObject ? f.toObject() : f;
+      const c = connMap.get(f._id.toString());
+      let connectionStatus = 'not_connected';
+      let connectionId = null;
+
+      if (c) {
+        connectionId = c._id;
+        if (c.status === 'accepted') connectionStatus = 'connected';
+        else if (c.status === 'pending') {
+          connectionStatus = c.requester.toString() === currentUserId.toString()
+            ? 'pending_sent'
+            : 'pending_received';
+        } else if (c.status === 'rejected') {
+          connectionStatus = 'rejected';
+        }
+      }
+
+      return {
+        ...fObj,
+        isFollowing: true,
+        connectionStatus,
+        connectionId,
+        isConnected: connectionStatus === 'connected'
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: list.length,
+      following: list
+    });
+  } catch (error) {
+    console.error('Error fetching following list:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get Detailed Relationship Status between authenticated user and target user
+// @route   GET /api/connections/status/:targetUserId
+const getConnectionStatus = async (req, res) => {
+  try {
+    if (!isDbConnected()) {
+      return res.status(503).json({ success: false, message: 'Database connecting...' });
+    }
+
+    const currentUserId = req.user._id;
+    const { targetUserId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
+      return res.status(400).json({ success: false, message: 'Invalid target user ID' });
+    }
+
+    const relKey = getRelationshipKey(currentUserId, targetUserId);
+    const conn = await Connection.findOne({ relationshipKey: relKey });
+
+    let connectionStatus = 'not_connected';
+    let connectionId = null;
+
+    if (conn) {
+      connectionId = conn._id;
+      if (conn.status === 'accepted') {
+        connectionStatus = 'connected';
+      } else if (conn.status === 'pending') {
+        connectionStatus = conn.requester.toString() === currentUserId.toString()
+          ? 'pending_sent'
+          : 'pending_received';
+      } else if (conn.status === 'rejected') {
+        connectionStatus = 'rejected';
+      }
+    }
+
+    const targetUser = await User.findById(targetUserId).select('followers following fullName');
+    const isFollowing = (targetUser?.followers || []).some(id => id.toString() === currentUserId.toString());
+    const isFollower = (targetUser?.following || []).some(id => id.toString() === currentUserId.toString());
+
+    return res.status(200).json({
+      success: true,
+      connectionStatus,
+      connectionId,
+      isFollowing,
+      isFollower,
+      isConnected: connectionStatus === 'connected'
+    });
+  } catch (error) {
+    console.error('Error fetching connection status:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 module.exports = {
   sendConnectionRequest,
   acceptConnectionRequest,
@@ -729,6 +1033,10 @@ module.exports = {
   getOutgoingRequests,
   getMyConnections,
   getMutualConnections,
-  getNetworkSuggestions
+  getNetworkSuggestions,
+  getCircleCounts,
+  getFollowers,
+  getFollowing,
+  getConnectionStatus
 };
 
