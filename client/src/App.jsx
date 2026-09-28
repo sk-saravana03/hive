@@ -71,6 +71,7 @@ function App() {
                   <Route path="/discussions/:id" element={<DiscussionDetailPage />} />
                   <Route path="/events" element={<EventsPage />} />
                   <Route path="/network" element={<NetworkPage />} />
+                  <Route path="/circle" element={<NetworkPage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="/analytics" element={<AnalyticsPage />} />
                   <Route path="/reports" element={<ReportsPage />} />

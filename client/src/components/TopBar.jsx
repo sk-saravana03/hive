@@ -9,6 +9,7 @@ import {
   Search,
   Bell,
   User as UserIcon,
+  Users,
   Settings,
   LogOut,
   ChevronDown,
@@ -424,6 +425,26 @@ const TopBar = () => {
                 >
                   <UserIcon size={15} />
                   <span>Your Profile</span>
+                </button>
+
+                <button
+                  onClick={() => { setIsUserMenuOpen(false); navigate('/circle'); }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    width: '100%',
+                    padding: '8px',
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                    borderRadius: '6px'
+                  }}
+                >
+                  <Users size={15} color="var(--accent-primary)" />
+                  <span>Circle (Network)</span>
                 </button>
 
                 <button

@@ -648,13 +648,25 @@ const ProfilePage = () => {
         {/* METRICS & QUICK LINKS */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--border-subtle-gray)' }}>
           <div style={{ display: 'flex', gap: '20px', fontSize: '0.86rem' }}>
-            <div>
+            <div
+              onClick={() => isSelf && navigate('/circle')}
+              style={{ cursor: isSelf ? 'pointer' : 'default', transition: 'opacity 0.15s' }}
+              title={isSelf ? 'View your Circle & Connections' : undefined}
+            >
               <strong style={{ color: 'var(--text-primary)' }}>{profile.connectionsCount !== undefined ? profile.connectionsCount : 0}</strong> <span style={{ color: 'var(--text-muted)' }}>Connections</span>
             </div>
-            <div>
+            <div
+              onClick={() => isSelf && navigate('/circle')}
+              style={{ cursor: isSelf ? 'pointer' : 'default', transition: 'opacity 0.15s' }}
+              title={isSelf ? 'View your Followers' : undefined}
+            >
               <strong style={{ color: 'var(--text-primary)' }}>{profile.followersCount !== undefined ? profile.followersCount : (profile.followers?.length || 0)}</strong> <span style={{ color: 'var(--text-muted)' }}>Followers</span>
             </div>
-            <div>
+            <div
+              onClick={() => isSelf && navigate('/circle')}
+              style={{ cursor: isSelf ? 'pointer' : 'default', transition: 'opacity 0.15s' }}
+              title={isSelf ? 'View who you are Following' : undefined}
+            >
               <strong style={{ color: 'var(--text-primary)' }}>{profile.followingCount !== undefined ? profile.followingCount : (profile.following?.length || 0)}</strong> <span style={{ color: 'var(--text-muted)' }}>Following</span>
             </div>
             <div>
